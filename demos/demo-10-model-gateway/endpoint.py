@@ -134,14 +134,23 @@ async def chat_completions(request: Request) -> JSONResponse:
                    "_cmcp": {"workflow_id": "model-gateway-demo"}},
     })
 
-    if "error" in result:
+    # A refusal arrives as a tool error (isError, details in _cmcp), or, from an
+    # earlier cMCP, as a JSON-RPC error with the details in error.data.
+    refused = result.get("result", {})
+    if isinstance(refused, dict) and refused.get("isError"):
+        data = refused.get("_cmcp", {})
+        message = (refused.get("content") or [{}])[0].get("text", "denied by policy")
+    elif "error" in result:
         err = result["error"]
         data = err.get("data", {}) if isinstance(err, dict) else {}
+        message = err.get("message", "denied by policy") if isinstance(err, dict) else str(err)
+    else:
+        data = None
+    if data is not None:
         advice = data.get("advice", {}) or {}
         # Deny is returned in the shape an OpenAI client already understands.
         return JSONResponse({"error": {
-            "message": advice.get("reason") or err.get("message", "denied by policy")
-            if isinstance(err, dict) else str(err),
+            "message": advice.get("reason") or message,
             "type": "policy_denied",
             "code": data.get("error_code", "POLICY_DENY"),
             "governance": {

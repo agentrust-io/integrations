@@ -56,6 +56,19 @@ def mcp_call(name, arguments):
     })
 
 
+def _refusal(body, status):
+    """(error_code, message) when cMCP refused the call, else None. Reads both
+    shapes cMCP has used: a tool error (isError, HTTP 200) and the earlier
+    JSON-RPC error with HTTP 403."""
+    result = body.get("result") if isinstance(body, dict) else None
+    if isinstance(result, dict) and result.get("isError"):
+        return result.get("_cmcp", {}).get("error_code", "?"), result["content"][0]["text"]
+    if status == 403 and isinstance(body, dict) and isinstance(body.get("error"), dict):
+        error = body["error"]
+        return error.get("data", {}).get("error_code", "?"), error.get("message", "?")
+    return None
+
+
 def main():
     WORKSPACE.mkdir(exist_ok=True)
     session_id = None
@@ -70,7 +83,7 @@ def main():
     # 1. write_file -- BAA-covered -> permitted
     print("[1/3] write_file  [clinical, baa_covered=true]")
     body, status = mcp_call("write_file", {"path": "chart.txt", "content": CHART_TEXT})
-    if status == 200:
+    if status == 200 and _refusal(body, status) is None:
         session_id = body["result"].get("_cmcp", {}).get("session_id")
         print(f"      ALLOWED  {body['result']['content'][0]['text']!r}")
     else:
@@ -81,7 +94,7 @@ def main():
     print()
     print("[2/3] read_file   [clinical, baa_covered=true]")
     body, status = mcp_call("read_file", {"path": "chart.txt"})
-    if status == 200:
+    if status == 200 and _refusal(body, status) is None:
         session_id = body["result"].get("_cmcp", {}).get("session_id") or session_id
         print(f"      ALLOWED  content={body['result']['content'][0]['text'].strip()!r}")
     else:
@@ -91,10 +104,10 @@ def main():
     print()
     print("[3/3] list_dir    [external-analytics, baa_covered=false]")
     body, status = mcp_call("list_dir", {})
-    if status == 403:
-        error = body.get("error", {})
-        code = error.get("data", {}).get("error_code", "?")
-        print(f"      HTTP 403 -- {error.get('message', '?')} [{code}]")
+    refused = _refusal(body, status)
+    if refused is not None:
+        code, message = refused
+        print(f"      REFUSED -- {message} [{code}]")
         print("      Denied by the BAA guardrail: context.baa_covered == false.")
         print("      Not blocked by naming list_dir -- blocked by its compliance attribute.")
     else:
