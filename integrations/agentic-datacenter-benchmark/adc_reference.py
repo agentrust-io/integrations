@@ -14,6 +14,13 @@ that is resolved matches the hash the record gives it.
 What a check establishes is that the resolved bytes are the cited bytes and are the
 record of a benchmark result. It does not establish that the gate behaved as the
 result says, and it never changes whether the Trust Record itself verifies.
+
+``make`` accepts a record only when it is what a benchmark result writes: schema
+``adc-provenance/v1``, product ``Agentic-Datacenter``, a label that is not a
+development run, ``benchmark_version`` with ``frozen: true``, a 40-character
+``code_commit``, and ``files`` naming ``result_card.json``, each file by a plain
+relative name with its SHA-256. The entry's ``resolver`` is the repository the record
+is kept in, the one its URL names; a check refuses any other.
 """
 
 from __future__ import annotations
@@ -29,12 +36,20 @@ from typing import Any
 
 #: The relation of the entry. ``rel`` is open in trace-v0.2; this value is not registered.
 REL = "benchmark-result"
-RESOLVER = "https://github.com/agentic-datacenter/agentic-datacenter"
+SCHEMA = "adc-provenance/v1"
+#: The label of a run on a moving branch: not a benchmark result.
+DEVELOPMENT = "development run, not a benchmark result"
+#: One segment of a path: plain characters, never ``.`` or ``..``.
+SEGMENT = r"(?!\.\.?/)[A-Za-z0-9_-][A-Za-z0-9._-]*"
 #: A record's URL names one commit, so the bytes behind it cannot move.
 RECORD_URL = re.compile(
-    r"https://raw\.githubusercontent\.com/(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
-    r"(?P<commit>[0-9a-f]{40})/(?P<path>(?:[A-Za-z0-9._-]+/)*)provenance\.json"
+    rf"https://raw\.githubusercontent\.com/(?P<repo>[A-Za-z0-9-]+/{SEGMENT})/"
+    rf"(?P<commit>[0-9a-f]{{40}})/(?P<path>(?:{SEGMENT}/)*)provenance\.json"
 )
+#: A file the record names: a plain relative path inside the record's folder.
+FILE_NAME = re.compile(rf"(?:{SEGMENT}/)*{SEGMENT}")
+#: The only places anything is fetched from.
+HOSTS = ("https://raw.githubusercontent.com/", "https://api.github.com/")
 ATTESTATIONS = "https://api.github.com/repos/{repo}/attestations/sha256:{digest}"
 MAX_BYTES = 64 * 1024 * 1024
 
@@ -42,10 +57,27 @@ Fetch = Callable[[str], bytes]
 
 
 def fetch(url: str) -> bytes:
-    """GET *url* and return at most MAX_BYTES of it."""
+    """GET *url* over https from GitHub; refuse anything larger than MAX_BYTES.
+
+    Raises:
+        ValueError: If *url* is not an https URL of GitHub, or the body is too large.
+    """
+    if not url.startswith(HOSTS) or "/../" in url or "/./" in url:
+        raise ValueError(f"not fetched: {url[:80]!r} is not an https URL of GitHub")
     request = urllib.request.Request(url, headers={"User-Agent": "adc-reference"})
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - https only
-        return bytes(response.read(MAX_BYTES + 1))
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - checked above
+        data = bytes(response.read(MAX_BYTES + 1))
+    if len(data) > MAX_BYTES:
+        raise ValueError(f"not read: larger than {MAX_BYTES} bytes")
+    return data
+
+
+def resolver(url: str) -> str:
+    """The repository a record at *url* is kept in, as a resolver."""
+    match = RECORD_URL.fullmatch(url)
+    if not match:
+        raise ValueError("cite a provenance.json by its raw URL at a 40-character commit")
+    return f"https://github.com/{match['repo']}"
 
 
 def digest(data: bytes) -> str:
@@ -55,12 +87,11 @@ def digest(data: bytes) -> str:
 
 def make(url: str, data: bytes) -> dict[str, Any]:
     """The references entry for the record at *url*, whose bytes are *data*."""
-    if not RECORD_URL.fullmatch(url):
-        raise ValueError("cite a provenance.json by its raw URL at a 40-character commit")
+    kept_in = resolver(url)
     problems = record_problems(data)
     if problems:
         raise ValueError("; ".join(problems))
-    return {"rel": REL, "id": url, "resolver": RESOLVER, "digest": digest(data)}
+    return {"rel": REL, "id": url, "resolver": kept_in, "digest": digest(data)}
 
 
 def record_problems(data: bytes) -> list[str]:
@@ -71,11 +102,26 @@ def record_problems(data: bytes) -> list[str]:
         return ["not JSON"]
     if not isinstance(record, Mapping) or record.get("product") != "Agentic-Datacenter":
         return ["not an Agentic-Datacenter record"]
+    if record.get("schema") != SCHEMA:
+        return [f"the record's schema is not {SCHEMA}"]
+    label = record.get("label")
+    if not isinstance(label, str) or not label.strip():
+        return ["the record has no label"]
+    if label == DEVELOPMENT:
+        return ["the record is of a development run, not a benchmark result"]
+    version = record.get("benchmark_version")
+    if not isinstance(version, Mapping):
+        return ["the record names no benchmark version"]
+    if version.get("frozen") is not True:
+        return ["the record's benchmark version is not frozen: not a benchmark result"]
     files = record.get("files")
     if not isinstance(files, Mapping) or "result_card.json" not in files:
         return ["the record lists no result card"]
     if not re.fullmatch(r"[0-9a-f]{40}", str(record.get("code_commit") or "")):
         return ["the record names no code commit"]
+    bad = [str(name) for name in files if not FILE_NAME.fullmatch(str(name))]
+    if bad:
+        return [f"a file name of the record could leave its folder: {bad[0][:80]!r}"]
     if not all(isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) for h in files.values()):
         return ["a file of the record has no SHA-256"]
     return []
@@ -90,9 +136,11 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
     match = RECORD_URL.fullmatch(url)
     if not match:
         return ["id is not the raw URL of a provenance.json at a commit"]
+    if entry.get("resolver") != f"https://github.com/{match['repo']}":
+        return ["the resolver is not the repository the record is kept in"]
     try:
         data = get(url)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return [f"unresolved: {type(exc).__name__}"]
     if digest(data) != entry.get("digest"):
         return ["the resolved bytes are not the cited bytes"]
@@ -102,20 +150,26 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
     listed = json.loads(data)["files"]
     base = url.rsplit("/", 1)[0]
     for name in files:
-        if name not in listed:
+        if name not in listed or not FILE_NAME.fullmatch(name):
             problems.append(f"{name} is not in the record")
             continue
         try:
             got = get(f"{base}/{name}")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             problems.append(f"{name} unresolved: {type(exc).__name__}")
             continue
         if hashlib.sha256(got).hexdigest() != listed[name]:
             problems.append(f"{name} does not match the hash in the record")
     if attestations:
-        found = json.loads(get(ATTESTATIONS.format(repo=match["repo"], digest=digest(data)[7:])))
-        if not found.get("attestations"):
-            problems.append("GitHub holds no attestation of the record")
+        try:
+            found = json.loads(get(ATTESTATIONS.format(repo=match["repo"], digest=digest(data)[7:])))
+        except (OSError, ValueError) as exc:
+            problems.append(f"attestations unresolved: {type(exc).__name__}")
+        else:
+            if not isinstance(found, Mapping):
+                problems.append("attestations unresolved: not an answer of the GitHub API")
+            elif not found.get("attestations"):
+                problems.append("attestations: GitHub holds none of the record")
     return problems
 
 
@@ -133,6 +187,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.action == "make":
         try:
+            resolver(args.url)  # the URL is checked before anything is fetched
             print(json.dumps(make(args.url, fetch(args.url)), indent=2))
         except (OSError, ValueError) as exc:
             print(f"adc_reference: {exc}", file=sys.stderr)

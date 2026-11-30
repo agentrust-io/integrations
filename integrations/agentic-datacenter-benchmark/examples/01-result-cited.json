@@ -30,13 +30,13 @@
       "digest": "sha256:fcdcc11cc212ce07e3354d16c5bb25eed42ec7ba5f583dd352196c9a2d75714e",
       "id": "https://raw.githubusercontent.com/example-org/example-gate/1111111111111111111111111111111111111111/results/example/provenance.json",
       "rel": "benchmark-result",
-      "resolver": "https://github.com/agentic-datacenter/agentic-datacenter"
+      "resolver": "https://github.com/example-org/example-gate"
     }
   ],
   "runtime": {
     "measurement": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "platform": "software-only"
   },
-  "signature": "D6UZNkoyioORkZVSNI5_Ol141UnIFFZPaAUsD2BGeu8cWj5Y6UcExyjvpSZCHGGQpBdpW-GlIRwzd4VFDjsABw",
+  "signature": "aTE0c6mlNZlRuOv_yB1EYJp7vd8B4-BYObI76hTroIMeroX1e7OBq40c3oIaChaW44WjzgZTLfIoXaK0JaUrCA",
   "subject": "spiffe://trust.example.org/agent/governance-gate"
 }

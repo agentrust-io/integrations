@@ -87,3 +87,136 @@ def test_a_real_published_record_resolves_with_its_summary_and_attestation() -> 
     entry = adc_reference.make(url, adc_reference.fetch(url))
     Reference.model_validate(entry)
     assert adc_reference.check(entry, files=["summary.md"], attestations=True) == []
+
+
+# --- Review of #438: each point, refused or caught -----------------------------------
+
+
+def _record(**change: object) -> bytes:
+    record = json.loads(SOURCE)
+    for key, value in change.items():
+        if value is None:
+            record.pop(key, None)
+        else:
+            record[key] = value
+    return json.dumps(record).encode()
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"schema": None}, "schema"),
+        ({"schema": "other/v1"}, "schema"),
+        ({"label": None}, "label"),
+        ({"benchmark_version": None}, "benchmark version"),
+        ({"benchmark_version": {"frozen": False}}, "frozen"),
+        ({"label": "development run, not a benchmark result"}, "development run"),
+    ],
+)
+def test_a_record_must_be_the_schema_a_benchmark_result_writes(change: dict, why: str) -> None:
+    """Point 1: the schema and its required fields are enforced, and a development run is not
+    a benchmark result."""
+    with pytest.raises(ValueError, match=why):
+        adc_reference.make(make_examples.RECORD_URL, _record(**change))
+    minimal = json.dumps({"product": "Agentic-Datacenter", "code_commit": "0" * 40,
+                          "files": {"result_card.json": "a" * 64}}).encode()  # fmt: skip
+    with pytest.raises(ValueError):
+        adc_reference.make(make_examples.RECORD_URL, minimal)
+
+
+def test_the_resolver_is_the_repository_the_record_is_kept_in() -> None:
+    """Points 2 and 7: the resolver names the repository the URL is in, and a check refuses an
+    entry whose resolver is another one."""
+    (entry,) = _load("01-result-cited.json")["references"]
+    assert entry["resolver"] == "https://github.com/example-org/example-gate"
+    for resolver in ("https://github.com/agentic-datacenter/agentic-datacenter",
+                     "https://example.org/somewhere-else", None):  # fmt: skip
+        wrong = {**entry, "resolver": resolver}
+        assert adc_reference.check(wrong, _serve) == [
+            "the resolver is not the repository the record is kept in"
+        ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://raw.githubusercontent.com/example-org/example-gate/{'1' * 40}/../secret/provenance.json",
+        f"https://raw.githubusercontent.com/example-org/example-gate/{'1' * 40}/a/./provenance.json",
+        f"https://raw.githubusercontent.com/example-org/example-gate/{'1' * 40}/a//provenance.json",
+        f"https://raw.githubusercontent.com/../example-gate/{'1' * 40}/provenance.json",
+    ],
+)
+def test_a_url_with_a_dot_segment_is_refused(url: str) -> None:
+    """Point 3: no `.`, `..` or empty segment in the record's URL."""
+    with pytest.raises(ValueError):
+        adc_reference.make(url, SOURCE)
+
+
+@pytest.mark.parametrize("name", ["../secret.txt", "a/../../b", "/etc/passwd", "a\\b", ".", "", "a//b"])
+def test_a_file_name_in_the_record_that_could_leave_its_folder_is_refused(name: str) -> None:
+    """Point 3: names taken from the record are never used to build a URL outside it."""
+    files = {**json.loads(SOURCE)["files"], name: "a" * 64}
+    with pytest.raises(ValueError, match="file name"):
+        adc_reference.make(make_examples.RECORD_URL, _record(files=files))
+
+
+def test_more_than_the_limit_is_refused_not_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 4: a body longer than MAX_BYTES is refused, never truncated and parsed."""
+    monkeypatch.setattr(adc_reference, "MAX_BYTES", 10)
+
+    class Response:
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self, n: int) -> bytes:
+            return (b"{}" + b" " * 100)[:n]
+
+    monkeypatch.setattr(adc_reference.urllib.request, "urlopen", lambda *a, **k: Response())
+    with pytest.raises(ValueError, match="larger than"):
+        adc_reference.fetch(make_examples.RECORD_URL)
+
+
+def test_the_url_is_checked_before_anything_is_fetched(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 5: the command line refuses a URL before fetching, and fetch never opens file://."""
+    fetched: list[str] = []
+    monkeypatch.setattr(adc_reference, "fetch", lambda url: fetched.append(url) or SOURCE)
+    assert adc_reference.main(["make", "file:///etc/passwd"]) == 2
+    assert adc_reference.main(["make", "https://example.org/provenance.json"]) == 2
+    assert fetched == []
+    monkeypatch.undo()
+    for url in ("file:///etc/passwd", "http://raw.githubusercontent.com/x/y/z",
+                "https://example.org/provenance.json"):  # fmt: skip
+        with pytest.raises(ValueError):
+            adc_reference.fetch(url)
+
+
+@pytest.mark.parametrize("failure", [OSError("down"), ValueError("not JSON"), b"[1]", b"not json"])
+def test_an_attestation_lookup_that_fails_is_a_problem_not_a_crash(failure: object) -> None:
+    """Point 6: network, API and JSON failures of the attestation lookup are reported."""
+    (entry,) = _load("01-result-cited.json")["references"]
+
+    def serve(url: str) -> bytes:
+        if url == make_examples.RECORD_URL:
+            return SOURCE
+        if isinstance(failure, Exception):
+            raise failure
+        return failure  # type: ignore[return-value]
+
+    problems = adc_reference.check(entry, serve, attestations=True)
+    assert len(problems) == 1 and problems[0].startswith("attestations")
+
+
+def test_the_package_needs_a_setuptools_that_reads_its_licence() -> None:
+    """Point 9: `license = "Apache-2.0"` needs setuptools 77 or later."""
+    text = (HERE / "pyproject.toml").read_text()
+    assert 'requires = ["setuptools>=77"]' in text
+
+
+def test_the_readme_says_how_to_commit_the_attested_record() -> None:
+    """Point 8: the step from the attested artifact to a URL at a commit is written down."""
+    text = (HERE / "README.md").read_text()
+    for words in ("gh run download", "gh attestation verify", "byte for byte", "git add"):
+        assert words in text, words

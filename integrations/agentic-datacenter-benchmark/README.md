@@ -4,8 +4,8 @@
 
 ## What it does
 
-- `adc_reference.py make <url>` prints the entry for a record at a commit; it refuses a URL on a branch or tag, and bytes that are not the record of an Agentic-Datacenter result listing a result card.
-- `adc_reference.py check <entry.json>` resolves the entry and checks that the bytes are the cited bytes and are such a record. `--file result_card.json` (or any file the record lists) also checks that file against the hash the record gives it. `--attestations` asks the GitHub API whether it holds an attestation of the record.
+- `adc_reference.py make <url>` prints the entry for a record at a commit. It checks the URL before fetching anything: https, `raw.githubusercontent.com`, a 40-character commit, no `.`, `..` or empty path segment. It accepts only what a benchmark result writes: schema `adc-provenance/v1`, product `Agentic-Datacenter`, a label that is not a development run, `benchmark_version` with `frozen: true`, a 40-character `code_commit`, and `files` naming `result_card.json`, each file by a plain relative name with its SHA-256. A body larger than 64 MiB is refused, not cut. The entry's `resolver` is the repository the record is kept in, the one its URL names.
+- `adc_reference.py check <entry.json>` resolves the entry and checks that its resolver is the repository the URL names, that the bytes are the cited bytes and that they are such a record. `--file result_card.json` (or any file the record lists) also checks that file against the hash the record gives it. `--attestations` asks the GitHub API whether it holds an attestation of the record.
 - `examples/` holds two Trust Records signed by a demo key derived from a published seed, each citing a record: one whose digest matches and one whose digest does not. The record they cite, `source/provenance.json`, is synthetic: made for this example in the schema a benchmark run writes, with plainly fake values, and not the record of any run. All of it regenerates with `examples/make_examples.py`.
 - `tests/` verifies both records with released `agentrust-trace`, validates the entry against its `Reference` model, and checks each case offline against the synthetic record. With `--online`, one test makes an entry for [a real published record](https://raw.githubusercontent.com/agentic-datacenter/agentic-datacenter/d00a805e7f661ff083e29060a7198d0853bf4075/results/remora/benchmark-v1.7-statements-only/provenance.json) at a fixed commit and resolves it, a file it lists and its attestation.
 
@@ -19,6 +19,25 @@ python integrations/agentic-datacenter-benchmark/adc_reference.py check entry.js
 
 To get a result of your own gate to cite, run the benchmark from your repository with Agentic-Datacenter's [participant workflow](https://github.com/agentic-datacenter/agentic-datacenter/blob/main/examples/ci/agentic-datacenter.yml), which records and attests the result in your repository ([how a gate connects](https://github.com/agentic-datacenter/agentic-datacenter/blob/main/docs/guides/bring-your-own-gate.md)).
 
+### From the attested run to a URL at a commit
+
+The workflow attests `provenance.json` and uploads the result as an artifact; it does not commit it. To cite it, put the attested bytes in your repository, byte for byte, at a fixed commit:
+
+```
+gh run download <run-id> --repo <owner>/<repo> --dir result-artifact
+gh attestation verify result-artifact/*/bench/provenance.json --repo <owner>/<repo>
+mkdir -p results/<name> && cp result-artifact/*/bench/* results/<name>/
+git add results/<name> && git commit -m "Benchmark result <name>" && git push
+```
+
+Copy the files as they are: no formatting, no line-ending conversion (if your repository sets `text=auto`, mark the folder `-text` in `.gitattributes`). `gh attestation verify` checks the signature and which workflow and run made the record; run it again on the committed file to see that the bytes did not change. Then cite the record at that commit:
+
+```
+python adc_reference.py make https://raw.githubusercontent.com/<owner>/<repo>/<40-character commit>/results/<name>/provenance.json
+```
+
+The entry's `resolver` is then `https://github.com/<owner>/<repo>`: your repository keeps the bytes. A record anyone could commit is not evidence by itself; `check --attestations` asks GitHub whether that repository holds an attestation of it, and `gh attestation verify` shows by which run.
+
 ## What it does NOT claim
 
-A resolved entry establishes that the resolved bytes are the cited bytes, and that they are the record of an Agentic-Datacenter result. It does not establish that the gate behaved as the result says: the result is a simulation, and an attestation shows which workflow made the files, not that the gate under test is what the card says it is. `--attestations` reports whether GitHub holds an attestation for the digest; it does not verify its signature, which `gh attestation verify provenance.json --repo <repository>` does. An entry never changes whether the Trust Record itself verifies (trace-v0.2 section 3.1.2). The `benchmark-result` value of `rel` is not registered. No TRACE conformance level is claimed.
+A resolved entry establishes that the resolved bytes are the cited bytes, and that they are the record of an Agentic-Datacenter result. It does not establish that the gate behaved as the result says: the result is a simulation, and an attestation shows which workflow made the files, not that the gate under test is what the card says it is. `--attestations` reports whether GitHub holds an attestation for the digest in the resolver's repository, and reports a lookup that fails as a problem; it does not verify the signature, which `gh attestation verify provenance.json --repo <repository>` does. An entry never changes whether the Trust Record itself verifies (trace-v0.2 section 3.1.2). The `benchmark-result` value of `rel` is not registered. No TRACE conformance level is claimed.
