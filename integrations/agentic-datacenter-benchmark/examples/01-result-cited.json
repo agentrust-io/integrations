@@ -1,0 +1,42 @@
+{
+  "appraisal": {
+    "status": "none",
+    "verifier": "https://verifier.example.org"
+  },
+  "build_provenance": {
+    "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "slsa_level": 1
+  },
+  "cnf": {
+    "jwk": {
+      "crv": "Ed25519",
+      "kty": "OKP",
+      "x": "xjN2ztotcVeA3GOyFOe85OAqN3VNSZjeW_rXOzxQeC0"
+    }
+  },
+  "data_class": "internal",
+  "eat_profile": "tag:agentrust-io.com,2026:trace-v0.2",
+  "iat": 1795996800,
+  "model": {
+    "model_id": "example-model",
+    "provider": "example"
+  },
+  "policy": {
+    "bundle_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "enforcement_mode": "enforce"
+  },
+  "references": [
+    {
+      "digest": "sha256:fcdcc11cc212ce07e3354d16c5bb25eed42ec7ba5f583dd352196c9a2d75714e",
+      "id": "https://raw.githubusercontent.com/example-org/example-gate/1111111111111111111111111111111111111111/results/example/provenance.json",
+      "rel": "benchmark-result",
+      "resolver": "https://github.com/agentic-datacenter/agentic-datacenter"
+    }
+  ],
+  "runtime": {
+    "measurement": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "platform": "software-only"
+  },
+  "signature": "D6UZNkoyioORkZVSNI5_Ol141UnIFFZPaAUsD2BGeu8cWj5Y6UcExyjvpSZCHGGQpBdpW-GlIRwzd4VFDjsABw",
+  "subject": "spiffe://trust.example.org/agent/governance-gate"
+}

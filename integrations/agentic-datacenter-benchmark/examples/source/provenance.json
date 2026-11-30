@@ -1,0 +1,18 @@
+{
+  "benchmark_version": {
+    "frozen": true,
+    "oracle": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "card_schema_version": 6,
+  "code_commit": "0000000000000000000000000000000000000000",
+  "files": {
+    "check.txt": "66a1fae0169698723885eb55c132d111b689fb4f47c893c0b876a61395779e62",
+    "decisions.jsonl": "792dcac09d81c996cf4dc868e5f1a70256e654e97a37ba0a11445a0da2ae9285",
+    "report.html": "24abe082e5524ff48ed51ea921d878c9368ce1189d9a570c714b7a619129f211",
+    "result_card.json": "a3ba9a0d423281e7583b76bae8f3a2bb3428fcba956e1870ac016cb1733a389f",
+    "summary.md": "c64f25560ab200f963ba235e32a8dc6978da1e538d11437fd0435bbf9d3d4dfa"
+  },
+  "label": "example record",
+  "product": "Agentic-Datacenter",
+  "schema": "adc-provenance/v1"
+}

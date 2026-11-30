@@ -1,0 +1,52 @@
+# Agentic-Datacenter benchmark result references workflow.
+#
+# floating  installs the latest released agentrust-trace, unpinned on purpose,
+#           as drift detection.
+# fixed     installs the agentrust-trace version named in integration.yaml
+#           tested_against, so that claim cannot move underneath itself.
+# Both also resolve a real published record (--online); the examples cite a synthetic one.
+# This integration is an external-evidence-source and asserts no TRACE level.
+name: agentic-datacenter-benchmark conformance
+on:
+  push:
+    paths:
+      - "integrations/agentic-datacenter-benchmark/**"
+      - ".github/workflows/agentic-datacenter-benchmark-conformance.yml"
+  pull_request:
+    paths:
+      - "integrations/agentic-datacenter-benchmark/**"
+      - ".github/workflows/agentic-datacenter-benchmark-conformance.yml"
+  schedule:
+    - cron: "0 6 * * 1"   # weekly: catch drift against the latest released packages
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.mode }} (py${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+        mode: [floating, fixed]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install agentrust-trace (latest release)
+        if: matrix.mode == 'floating'
+        run: pip install agentrust-trace
+      - name: Install agentrust-trace (tested_against)
+        if: matrix.mode == 'fixed'
+        run: |
+          v=$(sed -n 's/^  agentrust-trace: "\(.*\)"$/\1/p' integrations/agentic-datacenter-benchmark/integration.yaml)
+          test -n "$v"
+          pip install "agentrust-trace==$v"
+      - name: Install this integration
+        run: pip install -e "integrations/agentic-datacenter-benchmark[test]"
+      - name: Integration tests, resolving the published record
+        run: pytest integrations/agentic-datacenter-benchmark/tests -q --online

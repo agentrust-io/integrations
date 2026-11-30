@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-datacenter-benchmark-integration"
+version = "0.1.0"
+description = "TRACE Trust Records citing a published Agentic-Datacenter benchmark result through a references entry"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+  # 0.11.0 verifies a record carrying a references entry with an open rel value.
+  "agentrust-trace>=0.11.0",
+  "cryptography",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+py-modules = ["adc_reference"]
