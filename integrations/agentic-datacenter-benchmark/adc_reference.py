@@ -30,6 +30,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -53,8 +54,13 @@ RECORD_URL = re.compile(
 )
 #: A file the record names: a plain relative path inside the record's folder.
 FILE_NAME = re.compile(rf"(?:{SEGMENT}/)*{SEGMENT}")
+#: The GitHub API: the only place a token is sent to.
+API = "https://api.github.com/"
 #: The only places anything is fetched from.
-HOSTS = ("https://raw.githubusercontent.com/", "https://api.github.com/")
+HOSTS = ("https://raw.githubusercontent.com/", API)
+#: Where a token for the GitHub API is read from, in this order. Without one the API
+#: answers a shared address, such as a CI runner's, only until its rate limit is used up.
+TOKENS = ("GITHUB_TOKEN", "GH_TOKEN")
 ATTESTATIONS = "https://api.github.com/repos/{repo}/attestations/sha256:{digest}"
 MAX_BYTES = 64 * 1024 * 1024
 #: What a lookup over the network may raise: an http.client error is not an OSError.
@@ -88,17 +94,31 @@ def _open(request: urllib.request.Request) -> Any:
 def fetch(url: str) -> bytes:
     """GET *url* over https from GitHub; refuse anything larger than MAX_BYTES.
 
+    A token in the environment (:data:`TOKENS`) is sent with a request to the GitHub API
+    and with no other: not with a request for a raw file, and not with a redirect.
+
     Raises:
         ValueError: If *url* is not an https URL of GitHub, or the body is too large.
     """
     if not _fetchable(url):
         raise ValueError(f"not fetched: {url[:80]!r} is not an https URL of GitHub")
     request = urllib.request.Request(url, headers={"User-Agent": "adc-reference"})
+    token = next((os.environ[name] for name in TOKENS if os.environ.get(name)), "")
+    if token and url.startswith(API):
+        # An unredirected header: urllib does not repeat it when it follows a redirect.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     with _open(request) as response:
         data = bytes(response.read(MAX_BYTES + 1))
     if len(data) > MAX_BYTES:
         raise ValueError(f"not read: larger than {MAX_BYTES} bytes")
     return data
+
+
+def _why(exc: BaseException) -> str:
+    """The name of a failure to resolve, with the status when the server gave one."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"{type(exc).__name__} {exc.code}"
+    return type(exc).__name__
 
 
 def resolver(url: str) -> str:
@@ -179,7 +199,7 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
     try:
         data = get(url)
     except UNRESOLVED as exc:
-        return [f"unresolved: {type(exc).__name__}"]
+        return [f"unresolved: {_why(exc)}"]
     if digest(data) != entry.get("digest"):
         return ["the resolved bytes are not the cited bytes"]
     problems = record_problems(data)
@@ -194,7 +214,7 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
         try:
             got = get(f"{base}/{name}")
         except UNRESOLVED as exc:
-            problems.append(f"{name} unresolved: {type(exc).__name__}")
+            problems.append(f"{name} unresolved: {_why(exc)}")
             continue
         if hashlib.sha256(got).hexdigest() != listed[name]:
             problems.append(f"{name} does not match the hash in the record")
@@ -202,7 +222,7 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
         try:
             found = json.loads(get(ATTESTATIONS.format(repo=match["repo"], digest=digest(data)[7:])))
         except UNRESOLVED as exc:
-            problems.append(f"attestations unresolved: {type(exc).__name__}")
+            problems.append(f"attestations unresolved: {_why(exc)}")
         else:
             if not isinstance(found, Mapping):
                 problems.append("attestations unresolved: not an answer of the GitHub API")

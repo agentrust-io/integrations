@@ -394,3 +394,106 @@ def test_the_readme_downloads_the_artifact_by_name_to_the_paths_it_uses() -> Non
     assert "cp result-artifact/bench/* results/<name>/" in text
     assert "--name bench-<run-id>" in text and "`result-artifact/provenance.json`" in text
     assert "*/bench/" not in text
+
+
+# --- The conformance run that failed on an attestation lookup with HTTPError --------------
+@pytest.mark.parametrize("where", ["record", "file", "attestations"])
+def test_an_http_status_is_reported_with_the_failure(where: str) -> None:
+    """A lookup GitHub refuses says with which status: 403 or 429 is a rate limit, 5xx is not."""
+    import urllib.error
+    from email.message import Message
+
+    (entry,) = _load("01-result-cited.json")["references"]
+
+    def serve(url: str) -> bytes:
+        if url == make_examples.RECORD_URL and where != "record":
+            return SOURCE
+        raise urllib.error.HTTPError(url, 403, "rate limit exceeded", Message(), None)
+
+    problems = adc_reference.check(
+        entry, serve, files=["summary.md"] if where == "file" else [],
+        attestations=where == "attestations",
+    )
+    said = {"record": "unresolved: ", "file": "summary.md unresolved: ",
+            "attestations": "attestations unresolved: "}[where]  # fmt: skip
+    assert problems == [said + "HTTPError 403"]
+
+
+class _Empty:
+    def __enter__(self) -> "_Empty":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def read(self, n: int) -> bytes:
+        return b"{}"
+
+
+@pytest.mark.parametrize("name", ["GITHUB_TOKEN", "GH_TOKEN"])
+def test_a_token_is_sent_to_the_github_api_and_nowhere_else(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attestation lookup is authenticated when a token is set; a raw file never is."""
+    asked: list = []
+    monkeypatch.setattr(adc_reference, "_open", lambda request: asked.append(request) or _Empty())
+    for other in adc_reference.TOKENS:
+        monkeypatch.delenv(other, raising=False)
+    api = adc_reference.ATTESTATIONS.format(repo="o/r", digest="0" * 64)
+
+    adc_reference.fetch(api)
+    assert asked[-1].get_header("Authorization") is None  # no token: asked without one
+
+    monkeypatch.setenv(name, "not-a-real-token")
+    adc_reference.fetch(api)
+    assert asked[-1].unredirected_hdrs == {"Authorization": "Bearer not-a-real-token"}
+    assert "Authorization" not in asked[-1].headers  # never among the headers a redirect repeats
+    adc_reference.fetch(make_examples.RECORD_URL)
+    assert asked[-1].get_header("Authorization") is None
+
+    monkeypatch.setenv(name, "")
+    adc_reference.fetch(api)
+    assert asked[-1].get_header("Authorization") is None  # an empty value is no token
+
+
+def test_a_token_does_not_follow_a_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A redirect, even one within the API's own host, is followed without the token."""
+    import http.server
+    import threading
+
+    got: list[tuple[str, str | None]] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            got.append((self.path, self.headers.get("Authorization")))
+            if self.path == "/first":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_port}/second")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        here = f"http://127.0.0.1:{server.server_port}/"
+        monkeypatch.setattr(adc_reference, "API", here)
+        monkeypatch.setattr(adc_reference, "HOSTS", (here,))
+        monkeypatch.setenv("GITHUB_TOKEN", "not-a-real-token")
+        assert adc_reference.fetch(here + "first") == b"{}"
+    finally:
+        server.shutdown()
+    assert got == [("/first", "Bearer not-a-real-token"), ("/second", None)]
+
+
+def test_the_conformance_workflow_gives_the_lookup_its_token() -> None:
+    """Six jobs ask the API from addresses shared with other runners: unauthenticated, one is refused."""
+    workflow = (HERE.parents[1] / ".github" / "workflows"
+                / "agentic-datacenter-benchmark-conformance.yml").read_text()  # fmt: skip
+    assert "GITHUB_TOKEN: ${{ github.token }}" in workflow
+    assert "contents: read" in workflow

@@ -49,4 +49,9 @@ jobs:
       - name: Install this integration
         run: pip install -e "integrations/agentic-datacenter-benchmark[test]"
       - name: Integration tests, resolving the published record
+        # The attestation lookup asks api.github.com. Without a token GitHub counts it
+        # against the runner's address, which other jobs share; with the job's own
+        # read-only token it is counted against this repository.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: pytest integrations/agentic-datacenter-benchmark/tests -q --online
