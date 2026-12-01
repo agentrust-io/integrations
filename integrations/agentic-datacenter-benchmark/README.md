@@ -21,14 +21,16 @@ To get a result of your own gate to cite, run the benchmark from your repository
 
 ### From the attested run to a URL at a commit
 
-The workflow attests `provenance.json` and uploads the result as the artifact `bench-<run-id>`, with its files at the artifact's top level; it does not commit it. Downloading that artifact by name puts the files directly in the folder given. To cite it, put the attested bytes in your repository, byte for byte, at a fixed commit:
+The participant workflow attests `bench/provenance.json` and uploads a reportable result as the artifact `agentic-datacenter-stable-result-<run-id>`, with the result's files in its `bench/` folder; it does not commit it. Downloading that artifact by name puts that folder in the one given: To cite it, put the attested bytes in your repository, byte for byte, at a fixed commit:
 
 ```
-gh run download <run-id> --repo <owner>/<repo> --name bench-<run-id> --dir result-artifact
-gh attestation verify result-artifact/provenance.json --repo <owner>/<repo>
-mkdir -p results/<name> && cp result-artifact/* results/<name>/
+gh run download <run-id> --repo <owner>/<repo> --name agentic-datacenter-stable-result-<run-id> --dir result-artifact
+gh attestation verify result-artifact/bench/provenance.json --repo <owner>/<repo>
+mkdir -p results/<name> && cp result-artifact/bench/* results/<name>/
 git add results/<name> && git commit -m "Benchmark result <name>" && git push
 ```
+
+A result of Agentic-Datacenter's own `bench-runner.yml` is the artifact `bench-<run-id>`, with its files at the top level: download it with `--name bench-<run-id>`, and the files are `result-artifact/provenance.json` and the others beside it.
 
 Copy the files as they are: no formatting, no line-ending conversion (if your repository sets `text=auto`, mark the folder `-text` in `.gitattributes`). `gh attestation verify` checks the signature and which workflow and run made the record; run it again on the committed file to see that the bytes did not change. Then cite the record at that commit:
 

@@ -386,10 +386,11 @@ def test_agentic_datacenter_s_own_results_must_be_attested_by_its_bench_workflow
 
 
 def test_the_readme_downloads_the_artifact_by_name_to_the_paths_it_uses() -> None:
-    """Second review: the artifact bench-<run-id> holds its files at its top level, so a
-    download by name puts provenance.json at result-artifact/provenance.json."""
+    """Second review: each command names a path the downloaded artifact has. The participant
+    workflow's artifact holds the result in bench/; bench-runner.yml's holds it at the top."""
     text = (HERE / "README.md").read_text()
-    assert "--name bench-<run-id> --dir result-artifact" in text
-    assert "gh attestation verify result-artifact/provenance.json" in text
-    assert "cp result-artifact/* results/<name>/" in text
+    assert "--name agentic-datacenter-stable-result-<run-id> --dir result-artifact" in text
+    assert "gh attestation verify result-artifact/bench/provenance.json" in text
+    assert "cp result-artifact/bench/* results/<name>/" in text
+    assert "--name bench-<run-id>" in text and "`result-artifact/provenance.json`" in text
     assert "*/bench/" not in text
