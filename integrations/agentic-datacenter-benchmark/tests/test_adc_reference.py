@@ -174,7 +174,7 @@ def test_more_than_the_limit_is_refused_not_cut(monkeypatch: pytest.MonkeyPatch)
         def read(self, n: int) -> bytes:
             return (b"{}" + b" " * 100)[:n]
 
-    monkeypatch.setattr(adc_reference.urllib.request, "urlopen", lambda *a, **k: Response())
+    monkeypatch.setattr(adc_reference, "_open", lambda *a, **k: Response())
     with pytest.raises(ValueError, match="larger than"):
         adc_reference.fetch(make_examples.RECORD_URL)
 
@@ -220,3 +220,153 @@ def test_the_readme_says_how_to_commit_the_attested_record() -> None:
     text = (HERE / "README.md").read_text()
     for words in ("gh run download", "gh attestation verify", "byte for byte", "git add"):
         assert words in text, words
+
+
+# --- Follow-up: what the first round left open ----------------------------------------
+
+
+def test_a_code_commit_must_be_a_string() -> None:
+    """Point 1: a JSON number of 40 digits is not a commit."""
+    assert adc_reference.record_problems(_record(code_commit=int("1" * 40))) == [
+        "the record names no code commit"
+    ]
+    assert adc_reference.record_problems(_record(code_commit="1" * 40)) == []
+
+
+@pytest.fixture
+def two_servers():
+    """A server that redirects to a second one on another port, which records what it got."""
+    import http.server
+    import threading
+
+    seen: list[str] = []
+
+    class Second(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            seen.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"from the other host")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    second = http.server.HTTPServer(("127.0.0.1", 0), Second)
+
+    class First(Second):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/same":
+                target = f"http://127.0.0.1:{first.server_port}/here"
+            elif self.path == "/here":
+                return Second.do_GET(self)
+            else:
+                target = f"http://127.0.0.1:{second.server_port}/there"
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.end_headers()
+
+    first = http.server.HTTPServer(("127.0.0.1", 0), First)
+    for server in (first, second):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{first.server_port}/", seen
+    for server in (first, second):
+        server.shutdown()
+
+
+def test_a_redirect_to_another_host_is_not_followed(two_servers, monkeypatch) -> None:
+    """Point 5: fetch follows a redirect only to a URL it could have fetched itself."""
+    allowed, seen = two_servers
+    monkeypatch.setattr(adc_reference, "HOSTS", (allowed,))
+    assert adc_reference.fetch(allowed + "same") == b"from the other host"  # same host: followed
+    seen.clear()
+    with pytest.raises(OSError, match="not followed"):
+        adc_reference.fetch(allowed + "away")
+    assert seen == []
+
+
+@pytest.mark.parametrize("where", ["record", "file", "attestations"])
+@pytest.mark.parametrize("error", ["IncompleteRead", "BadStatusLine", "RemoteDisconnected"])
+def test_an_http_client_error_is_a_problem_not_a_crash(where: str, error: str) -> None:
+    """Point 6: http.client's errors are not OSErrors; each is reported where it happens."""
+    import http.client
+
+    failure = {
+        "IncompleteRead": http.client.IncompleteRead(b""),
+        "BadStatusLine": http.client.BadStatusLine("x"),
+        "RemoteDisconnected": http.client.RemoteDisconnected("x"),
+    }[error]
+    (entry,) = _load("01-result-cited.json")["references"]
+
+    def serve(url: str) -> bytes:
+        if url == make_examples.RECORD_URL and where != "record":
+            return SOURCE
+        raise failure
+
+    problems = adc_reference.check(
+        entry, serve, files=["summary.md"] if where == "file" else [],
+        attestations=where == "attestations",
+    )
+    said = {"record": "unresolved: ", "file": "summary.md unresolved: ",
+            "attestations": "attestations unresolved: "}[where]
+    assert problems == [said + type(failure).__name__]
+
+
+def _attestation(repository: str, path: str, subject: str, ref: str = "refs/heads/main") -> dict:
+    """An attestation as the GitHub API returns one, with the statement it signs."""
+    import base64
+
+    statement = {
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{"name": "provenance.json", "digest": {"sha256": subject}}],
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "predicate": {
+            "buildDefinition": {"externalParameters": {"workflow": {
+                "ref": ref, "repository": repository, "path": path}}},
+            "runDetails": {"builder": {"id": f"{repository}/{path}@{ref}"}},
+        },
+    }  # fmt: skip
+    payload = base64.b64encode(json.dumps(statement).encode()).decode()
+    return {"bundle": {"dsseEnvelope": {"payload": payload,
+                                        "payloadType": "application/vnd.in-toto+json"}}}
+
+
+@pytest.mark.parametrize(
+    ("repository", "path", "subject", "holds"),
+    [
+        ("https://github.com/example-org/example-gate", ".github/workflows/bench.yml", "record", True),
+        ("https://github.com/mallory/fake", ".github/workflows/bench.yml", "record", False),
+        ("https://github.com/example-org/example-gate", ".github/workflows/bench.yml", "other", False),
+    ],
+)
+def test_an_attestation_must_be_of_the_record_by_a_workflow_of_its_repository(
+    repository: str, path: str, subject: str, holds: bool
+) -> None:
+    """Point 7: an attestation counts only when its statement names the record and a workflow
+    of the repository the record is kept in."""
+    (entry,) = _load("01-result-cited.json")["references"]
+    record_digest = entry["digest"][len("sha256:"):]
+    answer = {"attestations": [_attestation(
+        repository, path, record_digest if subject == "record" else "0" * 64)]}  # fmt: skip
+
+    def serve(url: str) -> bytes:
+        return SOURCE if url == make_examples.RECORD_URL else json.dumps(answer).encode()
+
+    problems = adc_reference.check(entry, serve, attestations=True)
+    assert (problems == []) is holds, problems
+
+
+def test_agentic_datacenter_s_own_results_must_be_attested_by_its_bench_workflow() -> None:
+    """Point 7: for Agentic-Datacenter's repository the attesting workflow is known."""
+    repo = "agentic-datacenter/agentic-datacenter"
+    record = "a" * 64
+    good = _attestation(f"https://github.com/{repo}", ".github/workflows/bench-runner.yml", record)
+    other = _attestation(f"https://github.com/{repo}", ".github/workflows/scratch.yml", record)
+    assert adc_reference.attestation_problems([good], repo, "sha256:" + record) == []
+    assert adc_reference.attestation_problems([other, good], repo, "sha256:" + record) == []
+    assert adc_reference.attestation_problems([other], repo, "sha256:" + record) == [
+        f"attestations: made by {repo}:.github/workflows/scratch.yml, not by "
+        f"{repo}:.github/workflows/bench-runner.yml"
+    ]
+    assert adc_reference.attestation_problems([{"bundle": {}}], repo, "sha256:" + record) == [
+        "attestations: none states the record as its subject and the workflow that made it"
+    ]

@@ -26,10 +26,13 @@ is kept in, the one its URL names; a check refuses any other.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import http.client
 import json
 import re
 import sys
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -52,8 +55,32 @@ FILE_NAME = re.compile(rf"(?:{SEGMENT}/)*{SEGMENT}")
 HOSTS = ("https://raw.githubusercontent.com/", "https://api.github.com/")
 ATTESTATIONS = "https://api.github.com/repos/{repo}/attestations/sha256:{digest}"
 MAX_BYTES = 64 * 1024 * 1024
+#: What a lookup over the network may raise: an http.client error is not an OSError.
+UNRESOLVED = (OSError, ValueError, http.client.HTTPException)
+#: The provenance an attestation must state.
+SLSA = "https://slsa.dev/provenance/v1"
+#: The workflow that attests a result, for a repository whose workflow is known.
+WORKFLOWS = {"agentic-datacenter/agentic-datacenter": ".github/workflows/bench-runner.yml"}
 
 Fetch = Callable[[str], bytes]
+
+
+def _fetchable(url: str) -> bool:
+    return url.startswith(HOSTS) and "/../" not in url and "/./" not in url
+
+
+class _StayOnGitHub(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to a URL that could have been fetched itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not _fetchable(newurl):
+            raise urllib.error.URLError(f"not followed: a redirect to {newurl[:80]!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(request: urllib.request.Request) -> Any:
+    """Open *request*, following a redirect only to a URL that could have been fetched itself."""
+    return urllib.request.build_opener(_StayOnGitHub).open(request, timeout=60)
 
 
 def fetch(url: str) -> bytes:
@@ -62,10 +89,10 @@ def fetch(url: str) -> bytes:
     Raises:
         ValueError: If *url* is not an https URL of GitHub, or the body is too large.
     """
-    if not url.startswith(HOSTS) or "/../" in url or "/./" in url:
+    if not _fetchable(url):
         raise ValueError(f"not fetched: {url[:80]!r} is not an https URL of GitHub")
     request = urllib.request.Request(url, headers={"User-Agent": "adc-reference"})
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - checked above
+    with _open(request) as response:
         data = bytes(response.read(MAX_BYTES + 1))
     if len(data) > MAX_BYTES:
         raise ValueError(f"not read: larger than {MAX_BYTES} bytes")
@@ -117,7 +144,8 @@ def record_problems(data: bytes) -> list[str]:
     files = record.get("files")
     if not isinstance(files, Mapping) or "result_card.json" not in files:
         return ["the record lists no result card"]
-    if not re.fullmatch(r"[0-9a-f]{40}", str(record.get("code_commit") or "")):
+    commit = record.get("code_commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         return ["the record names no code commit"]
     bad = [str(name) for name in files if not FILE_NAME.fullmatch(str(name))]
     if bad:
@@ -140,7 +168,7 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
         return ["the resolver is not the repository the record is kept in"]
     try:
         data = get(url)
-    except (OSError, ValueError) as exc:
+    except UNRESOLVED as exc:
         return [f"unresolved: {type(exc).__name__}"]
     if digest(data) != entry.get("digest"):
         return ["the resolved bytes are not the cited bytes"]
@@ -155,7 +183,7 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
             continue
         try:
             got = get(f"{base}/{name}")
-        except (OSError, ValueError) as exc:
+        except UNRESOLVED as exc:
             problems.append(f"{name} unresolved: {type(exc).__name__}")
             continue
         if hashlib.sha256(got).hexdigest() != listed[name]:
@@ -163,14 +191,60 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
     if attestations:
         try:
             found = json.loads(get(ATTESTATIONS.format(repo=match["repo"], digest=digest(data)[7:])))
-        except (OSError, ValueError) as exc:
+        except UNRESOLVED as exc:
             problems.append(f"attestations unresolved: {type(exc).__name__}")
         else:
             if not isinstance(found, Mapping):
                 problems.append("attestations unresolved: not an answer of the GitHub API")
             elif not found.get("attestations"):
                 problems.append("attestations: GitHub holds none of the record")
+            else:
+                problems += attestation_problems(found["attestations"], match["repo"], digest(data))
     return problems
+
+
+def signer(attestation: object, record_digest: str) -> str | None:
+    """The workflow an attestation says signed it, as ``owner/repo:path``, if it is of the record.
+
+    This reads the attestation's statement as GitHub returns it. It does not check the
+    signature over it or the certificate; ``gh attestation verify`` does.
+    """
+    try:
+        envelope = attestation["bundle"]["dsseEnvelope"]  # type: ignore[index]
+        statement = json.loads(base64.b64decode(envelope["payload"], validate=True))
+        if statement.get("predicateType") != SLSA:
+            return None
+        subjects = [s.get("digest", {}).get("sha256") for s in statement.get("subject") or []]
+        if record_digest[len("sha256:"):] not in subjects:
+            return None
+        workflow = statement["predicate"]["buildDefinition"]["externalParameters"]["workflow"]
+        repository, path = str(workflow["repository"]), str(workflow["path"])
+        builder = str(statement["predicate"]["runDetails"]["builder"]["id"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    prefix = "https://github.com/"
+    if not repository.startswith(prefix) or not builder.startswith(f"{repository}/{path}@"):
+        return None
+    return f"{repository[len(prefix):]}:{path}"
+
+
+def attestation_problems(found: object, repo: str, record_digest: str) -> list[str]:
+    """Whether an attestation of the record was made by a workflow of the record's repository.
+
+    For a repository whose attesting workflow is known (:data:`WORKFLOWS`), it must be
+    that workflow.
+    """
+    signers = [signer(a, record_digest) for a in found] if isinstance(found, list) else []
+    named = sorted({s for s in signers if s})
+    want = WORKFLOWS.get(repo.lower())
+    for name in named:
+        owner_repo, path = name.split(":", 1)
+        if owner_repo.lower() == repo.lower() and (want is None or path == want):
+            return []
+    if not named:
+        return ["attestations: none states the record as its subject and the workflow that made it"]
+    return [f"attestations: made by {', '.join(named)}, not by "
+            f"{repo + ':' + want if want else 'a workflow of ' + repo}"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -189,7 +263,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             resolver(args.url)  # the URL is checked before anything is fetched
             print(json.dumps(make(args.url, fetch(args.url)), indent=2))
-        except (OSError, ValueError) as exc:
+        except UNRESOLVED as exc:
             print(f"adc_reference: {exc}", file=sys.stderr)
             return 2
         return 0
