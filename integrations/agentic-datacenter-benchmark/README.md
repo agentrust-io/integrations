@@ -21,12 +21,12 @@ To get a result of your own gate to cite, run the benchmark from your repository
 
 ### From the attested run to a URL at a commit
 
-The workflow attests `provenance.json` and uploads the result as an artifact; it does not commit it. To cite it, put the attested bytes in your repository, byte for byte, at a fixed commit:
+The workflow attests `provenance.json` and uploads the result as the artifact `bench-<run-id>`, with its files at the artifact's top level; it does not commit it. Downloading that artifact by name puts the files directly in the folder given. To cite it, put the attested bytes in your repository, byte for byte, at a fixed commit:
 
 ```
-gh run download <run-id> --repo <owner>/<repo> --dir result-artifact
-gh attestation verify result-artifact/*/bench/provenance.json --repo <owner>/<repo>
-mkdir -p results/<name> && cp result-artifact/*/bench/* results/<name>/
+gh run download <run-id> --repo <owner>/<repo> --name bench-<run-id> --dir result-artifact
+gh attestation verify result-artifact/provenance.json --repo <owner>/<repo>
+mkdir -p results/<name> && cp result-artifact/* results/<name>/
 git add results/<name> && git commit -m "Benchmark result <name>" && git push
 ```
 

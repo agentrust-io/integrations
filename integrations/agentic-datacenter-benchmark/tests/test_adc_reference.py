@@ -111,6 +111,19 @@ def _record(**change: object) -> bytes:
         ({"benchmark_version": None}, "benchmark version"),
         ({"benchmark_version": {"frozen": False}}, "frozen"),
         ({"label": "development run, not a benchmark result"}, "development run"),
+        # The full shape a benchmark result writes: every part of the version, hashed.
+        ({"benchmark_version": {"frozen": True}}, "SHA-256 of its agents"),
+        ({"benchmark_version": {"frozen": True, "oracle": "0" * 64}}, "SHA-256 of its agents"),
+        *[({"benchmark_version": {"frozen": True, **{p: "0" * 64 for p in
+            ("agents", "contract_library", "oracle", "profile", "scenario_library") if p != gone}}},
+           f"SHA-256 of its {gone}")
+          for gone in ("agents", "contract_library", "oracle", "profile", "scenario_library")],
+        ({"benchmark_version": {"frozen": True, **{p: "X" * 64 for p in
+            ("agents", "contract_library", "oracle", "profile", "scenario_library")}}},
+         "SHA-256 of its agents"),
+        ({"card_schema_version": None}, "card_schema_version"),
+        ({"card_schema_version": "6"}, "card_schema_version"),
+        ({"card_schema_version": 0}, "card_schema_version"),
     ],
 )
 def test_a_record_must_be_the_schema_a_benchmark_result_writes(change: dict, why: str) -> None:
@@ -370,3 +383,13 @@ def test_agentic_datacenter_s_own_results_must_be_attested_by_its_bench_workflow
     assert adc_reference.attestation_problems([{"bundle": {}}], repo, "sha256:" + record) == [
         "attestations: none states the record as its subject and the workflow that made it"
     ]
+
+
+def test_the_readme_downloads_the_artifact_by_name_to_the_paths_it_uses() -> None:
+    """Second review: the artifact bench-<run-id> holds its files at its top level, so a
+    download by name puts provenance.json at result-artifact/provenance.json."""
+    text = (HERE / "README.md").read_text()
+    assert "--name bench-<run-id> --dir result-artifact" in text
+    assert "gh attestation verify result-artifact/provenance.json" in text
+    assert "cp result-artifact/* results/<name>/" in text
+    assert "*/bench/" not in text

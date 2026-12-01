@@ -42,6 +42,8 @@ REL = "benchmark-result"
 SCHEMA = "adc-provenance/v1"
 #: The label of a run on a moving branch: not a benchmark result.
 DEVELOPMENT = "development run, not a benchmark result"
+#: What a benchmark result's record hashes: each part of the frozen benchmark version.
+VERSION_PARTS = ("agents", "contract_library", "oracle", "profile", "scenario_library")
 #: One segment of a path: plain characters, never ``.`` or ``..``.
 SEGMENT = r"(?!\.\.?/)[A-Za-z0-9_-][A-Za-z0-9._-]*"
 #: A record's URL names one commit, so the bytes behind it cannot move.
@@ -141,6 +143,14 @@ def record_problems(data: bytes) -> list[str]:
         return ["the record names no benchmark version"]
     if version.get("frozen") is not True:
         return ["the record's benchmark version is not frozen: not a benchmark result"]
+    missing = [part for part in VERSION_PARTS
+               if not (isinstance(version.get(part), str)
+                       and re.fullmatch(r"[0-9a-f]{64}", version[part]))]  # fmt: skip
+    if missing:
+        return [f"the record's benchmark version has no SHA-256 of its {missing[0]}"]
+    schema_version = record.get("card_schema_version")
+    if type(schema_version) is not int or schema_version < 1:
+        return ["the record names no card_schema_version"]
     files = record.get("files")
     if not isinstance(files, Mapping) or "result_card.json" not in files:
         return ["the record lists no result card"]

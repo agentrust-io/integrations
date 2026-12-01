@@ -56,7 +56,8 @@ def synthetic_record() -> bytes:
         "label": "example record",
         "code_commit": "0" * 40,
         "card_schema_version": 6,
-        "benchmark_version": {"frozen": True, "oracle": "0" * 64},
+        "benchmark_version": {"frozen": True, **{part: "0" * 64 for part in (
+            "agents", "contract_library", "oracle", "profile", "scenario_library")}},
         "files": fake,
     }
     return (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
