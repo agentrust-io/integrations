@@ -649,7 +649,7 @@
       "url": "https://github.com/agentrust-io/integrations/tree/main/integrations/horizonshield-ca2a-companion",
       "homepage": null,
       "repository": "https://github.com/ogasurfproject-jpg/horizon-shield",
-      "tier": "community",
+      "tier": "verified",
       "stack": [
         "cA2A"
       ],
@@ -674,7 +674,7 @@
       "url": "https://github.com/agentrust-io/integrations/tree/main/integrations/horizonshield-musubi-trace-terms",
       "homepage": null,
       "repository": "https://github.com/ogasurfproject-jpg/horizon-shield",
-      "tier": "community",
+      "tier": "verified",
       "stack": [
         "TRACE"
       ],
