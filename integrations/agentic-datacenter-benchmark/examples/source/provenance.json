@@ -16,7 +16,7 @@
     "result_card.json": "a3ba9a0d423281e7583b76bae8f3a2bb3428fcba956e1870ac016cb1733a389f",
     "summary.md": "c64f25560ab200f963ba235e32a8dc6978da1e538d11437fd0435bbf9d3d4dfa"
   },
-  "label": "example record",
+  "label": "benchmark result",
   "product": "Agentic-Datacenter",
   "schema": "adc-provenance/v1"
 }

@@ -4,7 +4,8 @@
 
 ``source/provenance.json`` is a synthetic record made for this example, in the
 schema an Agentic-Datacenter benchmark run writes (``adc-provenance/v1``), with
-plainly fake values: it is not the record of any run. The two Trust Records are
+plainly fake values: it is not the record of any run. It carries the label a
+benchmark result has, ``benchmark result``, since a check accepts no other. The two Trust Records are
 fixtures: a demo key derived from SEED signs them, so anyone can rebuild them, and
 they claim nothing about any real workload. The online test resolves a real
 published record instead, at PUBLISHED_URL.
@@ -53,7 +54,7 @@ def synthetic_record() -> bytes:
     record = {
         "schema": "adc-provenance/v1",
         "product": "Agentic-Datacenter",
-        "label": "example record",
+        "label": "benchmark result",
         "code_commit": "0" * 40,
         "card_schema_version": 6,
         "benchmark_version": {"frozen": True, **{part: "0" * 64 for part in (

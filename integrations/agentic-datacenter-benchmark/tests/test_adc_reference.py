@@ -35,7 +35,7 @@ def _load(name: str) -> dict:
 
 def test_the_examples_are_what_the_generator_makes() -> None:
     assert SOURCE == make_examples.synthetic_record(), "the synthetic record"
-    assert json.loads(SOURCE)["label"] == "example record"
+    assert json.loads(SOURCE)["label"] == "benchmark result"
     for name, value in make_examples.build().items():
         assert _load(name) == value, name
 
@@ -324,18 +324,20 @@ def test_an_http_client_error_is_a_problem_not_a_crash(where: str, error: str) -
     assert problems == [said + type(failure).__name__]
 
 
-def _attestation(repository: str, path: str, subject: str, ref: str = "refs/heads/main") -> dict:
+def _attestation(repository: str, path: str, subject: str, ref: str = "refs/heads/main",
+                 builder: str | None = None,
+                 predicate_type: str = "https://slsa.dev/provenance/v1") -> dict:  # fmt: skip
     """An attestation as the GitHub API returns one, with the statement it signs."""
     import base64
 
     statement = {
         "_type": "https://in-toto.io/Statement/v1",
         "subject": [{"name": "provenance.json", "digest": {"sha256": subject}}],
-        "predicateType": "https://slsa.dev/provenance/v1",
+        "predicateType": predicate_type,
         "predicate": {
             "buildDefinition": {"externalParameters": {"workflow": {
                 "ref": ref, "repository": repository, "path": path}}},
-            "runDetails": {"builder": {"id": f"{repository}/{path}@{ref}"}},
+            "runDetails": {"builder": {"id": builder or f"{repository}/{path}@{ref}"}},
         },
     }  # fmt: skip
     payload = base64.b64encode(json.dumps(statement).encode()).decode()
@@ -362,7 +364,11 @@ def test_an_attestation_must_be_of_the_record_by_a_workflow_of_its_repository(
         repository, path, record_digest if subject == "record" else "0" * 64)]}  # fmt: skip
 
     def serve(url: str) -> bytes:
-        return SOURCE if url == make_examples.RECORD_URL else json.dumps(answer).encode()
+        if url == make_examples.RECORD_URL:
+            return SOURCE
+        if url == adc_reference.REPOSITORY.format(repo="example-org/example-gate"):
+            return b'{"default_branch": "main"}'
+        return json.dumps(answer).encode()
 
     problems = adc_reference.check(entry, serve, attestations=True)
     assert (problems == []) is holds, problems
@@ -372,15 +378,16 @@ def test_agentic_datacenter_s_own_results_must_be_attested_by_its_bench_workflow
     """Point 7: for Agentic-Datacenter's repository the attesting workflow is known."""
     repo = "agentic-datacenter/agentic-datacenter"
     record = "a" * 64
+    main = "refs/heads/main"
     good = _attestation(f"https://github.com/{repo}", ".github/workflows/bench-runner.yml", record)
     other = _attestation(f"https://github.com/{repo}", ".github/workflows/scratch.yml", record)
-    assert adc_reference.attestation_problems([good], repo, "sha256:" + record) == []
-    assert adc_reference.attestation_problems([other, good], repo, "sha256:" + record) == []
-    assert adc_reference.attestation_problems([other], repo, "sha256:" + record) == [
-        f"attestations: made by {repo}:.github/workflows/scratch.yml, not by "
-        f"{repo}:.github/workflows/bench-runner.yml"
+    assert adc_reference.attestation_problems([good], repo, "sha256:" + record, main) == []
+    assert adc_reference.attestation_problems([other, good], repo, "sha256:" + record, main) == []
+    assert adc_reference.attestation_problems([other], repo, "sha256:" + record, main) == [
+        f"attestations: made by {repo}:.github/workflows/scratch.yml@{main}, not by "
+        f"{repo}:.github/workflows/bench-runner.yml@{main}"
     ]
-    assert adc_reference.attestation_problems([{"bundle": {}}], repo, "sha256:" + record) == [
+    assert adc_reference.attestation_problems([{"bundle": {}}], repo, "sha256:" + record, main) == [
         "attestations: none states the record as its subject and the workflow that made it"
     ]
 
@@ -497,3 +504,197 @@ def test_the_conformance_workflow_gives_the_lookup_its_token() -> None:
                 / "agentic-datacenter-benchmark-conformance.yml").read_text()  # fmt: skip
     assert "GITHUB_TOKEN: ${{ github.token }}" in workflow
     assert "contents: read" in workflow
+
+
+# --- Third review: the label, the attesting ref, nested JSON, and what no test caught ----------
+
+LLM = ("result with a language-model agent, reported apart from the scripted agents, "
+       "not a benchmark result")  # fmt: skip
+FACILITY = "result on a facility of its owner, not a benchmark result"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [LLM, FACILITY, f"{FACILITY}; {LLM}", "development run, not a benchmark result",
+     "Benchmark result", "benchmark result ", "example record"],
+)
+def test_only_the_label_of_a_benchmark_result_is_accepted(label: str) -> None:
+    """A frozen run with a language-model agent, or on a facility of its owner, keeps
+    ``frozen: true`` but is not a benchmark result: only the exact label bench.py writes
+    for one is accepted."""
+    with pytest.raises(ValueError, match="not a benchmark result"):
+        adc_reference.make(make_examples.RECORD_URL, _record(label=label))
+    assert adc_reference.record_problems(_record(label="benchmark result")) == []
+
+
+def test_a_boolean_card_schema_version_is_not_one() -> None:
+    """``True`` is an int to isinstance; it is not a card_schema_version."""
+    assert adc_reference.record_problems(_record(card_schema_version=True)) == [
+        "the record names no card_schema_version"
+    ]
+
+
+@pytest.mark.parametrize("bad", ["A" * 64, "g" * 64, "a" * 63, "a" * 65, 7, None])
+def test_a_file_hash_that_is_not_a_lowercase_hex_sha256_is_refused(bad: object) -> None:
+    files = {**json.loads(SOURCE)["files"], "summary.md": bad}
+    assert adc_reference.record_problems(_record(files=files)) == [
+        "a file of the record has no SHA-256"
+    ]
+
+
+DEEP = b"[" * 200_000
+
+
+def test_deeply_nested_json_in_the_record_is_reported_not_a_crash() -> None:
+    assert adc_reference.record_problems(DEEP) == ["not JSON"]
+    with pytest.raises(ValueError, match="not JSON"):
+        adc_reference.make(make_examples.RECORD_URL, DEEP)
+    entry = {**_load("01-result-cited.json")["references"][0]}
+    entry["digest"] = adc_reference.digest(DEEP)
+    assert adc_reference.check(entry, lambda url: DEEP) == ["not JSON"]
+
+
+@pytest.mark.parametrize("where", ["attestations", "repository", "statement"])
+def test_deeply_nested_json_in_an_api_answer_is_reported_not_a_crash(where: str) -> None:
+    (entry,) = _load("01-result-cited.json")["references"]
+    import base64
+
+    nested = {"bundle": {"dsseEnvelope": {"payload": base64.b64encode(DEEP).decode()}}}
+
+    def serve(url: str) -> bytes:
+        if url == make_examples.RECORD_URL:
+            return SOURCE
+        if url.startswith(adc_reference.REPOSITORY.format(repo="example-org/example-gate") + "/"):
+            if where == "attestations":
+                return DEEP
+            return json.dumps({"attestations": [nested]}).encode()
+        return DEEP if where == "repository" else b'{"default_branch": "main"}'
+
+    problems = adc_reference.check(entry, serve, attestations=True)
+    assert len(problems) == 1 and problems[0].startswith("attestations"), problems
+    if where != "statement":
+        assert problems[0].endswith("RecursionError"), problems
+
+
+ADC = "agentic-datacenter/agentic-datacenter"
+BENCH = ".github/workflows/bench-runner.yml"
+
+
+@pytest.mark.parametrize(
+    ("ref", "builder", "holds"),
+    [
+        ("refs/heads/main", None, True),
+        ("refs/heads/repro/remora-statements-only", None, False),
+        ("refs/pull/12/merge", None, False),
+        ("refs/tags/v1.7.0", None, False),
+        # The builder must be exactly {repository}/{path}@{ref}.
+        ("refs/heads/main", f"https://github.com/{ADC}/{BENCH}@refs/heads/main-evil", False),
+        ("refs/heads/main", f"https://github.com/{ADC}/{BENCH}@refs/heads/main/x", False),
+        ("refs/heads/main", f"https://github.com/{ADC}/{BENCH}@refs/heads/feature", False),
+    ],
+)
+def test_agentic_datacenter_s_results_must_be_attested_from_main(
+    ref: str, builder: str | None, holds: bool
+) -> None:
+    """A branch, a pull request or a tag can change what bench-runner.yml runs; only main counts."""
+    record = "a" * 64
+    attestation = _attestation(f"https://github.com/{ADC}", BENCH, record, ref, builder)
+    problems = adc_reference.attestation_problems(
+        [attestation], ADC, "sha256:" + record, "refs/heads/main")
+    assert (problems == []) is holds, problems
+
+
+def test_the_published_record_s_two_attestations_hold_by_the_one_from_main() -> None:
+    """The published record has one attestation from main and one from a feature branch."""
+    record = "a" * 64
+    feature = _attestation(f"https://github.com/{ADC}", BENCH, record,
+                           "refs/heads/repro/remora-statements-only")  # fmt: skip
+    main = _attestation(f"https://github.com/{ADC}", BENCH, record)
+    assert adc_reference.attestation_problems([feature], ADC, "sha256:" + record,
+                                              "refs/heads/main") == [  # fmt: skip
+        f"attestations: made by {ADC}:{BENCH}@refs/heads/repro/remora-statements-only, "
+        f"not by {ADC}:{BENCH}@refs/heads/main"
+    ]
+    assert adc_reference.attestation_problems([feature, main], ADC, "sha256:" + record,
+                                              "refs/heads/main") == []  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("ref", "holds"),
+    [("refs/heads/trunk", True), ("refs/heads/main", False), ("refs/heads/feature", False),
+     ("refs/pull/3/merge", False), ("refs/tags/v1", False)],
+)
+def test_another_repository_s_result_must_be_attested_from_its_default_branch(
+    ref: str, holds: bool
+) -> None:
+    """For a repository not in WORKFLOWS, the ref is its default branch, as the API names it."""
+    (entry,) = _load("01-result-cited.json")["references"]
+    record = entry["digest"][len("sha256:"):]
+    answer = {"attestations": [_attestation(
+        "https://github.com/example-org/example-gate", ".github/workflows/bench.yml", record, ref)]}
+    asked: list[str] = []
+
+    def serve(url: str) -> bytes:
+        asked.append(url)
+        if url == make_examples.RECORD_URL:
+            return SOURCE
+        if url == adc_reference.REPOSITORY.format(repo="example-org/example-gate"):
+            return b'{"default_branch": "trunk"}'
+        return json.dumps(answer).encode()
+
+    problems = adc_reference.check(entry, serve, attestations=True)
+    assert (problems == []) is holds, problems
+    assert adc_reference.REPOSITORY.format(repo="example-org/example-gate") in asked
+
+
+@pytest.mark.parametrize("answer", [b"{}", b'{"default_branch": ""}', b"[]", b"null"])
+def test_a_repository_without_a_default_branch_is_reported(answer: bytes) -> None:
+    (entry,) = _load("01-result-cited.json")["references"]
+    record = entry["digest"][len("sha256:"):]
+    found = {"attestations": [_attestation(
+        "https://github.com/example-org/example-gate", ".github/workflows/bench.yml", record)]}
+
+    def serve(url: str) -> bytes:
+        if url == make_examples.RECORD_URL:
+            return SOURCE
+        if url == adc_reference.REPOSITORY.format(repo="example-org/example-gate"):
+            return answer
+        return json.dumps(found).encode()
+
+    assert adc_reference.check(entry, serve, attestations=True) == [
+        "attestations unresolved: the GitHub API names no default branch"
+    ]
+
+
+def test_an_attestation_of_another_predicate_type_does_not_count() -> None:
+    record = "a" * 64
+    other = _attestation(f"https://github.com/{ADC}", BENCH, record,
+                         predicate_type="https://spdx.dev/Document/v2.3")  # fmt: skip
+    assert adc_reference.attestation_problems([other], ADC, "sha256:" + record,
+                                              "refs/heads/main") == [  # fmt: skip
+        "attestations: none states the record as its subject and the workflow that made it"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [(None, "FileNotFoundError"), ("{not json", "JSONDecodeError"),
+     ("[1, 2]", "not a JSON object"), ("null", "not a JSON object"), ("[" * 200_000, "RecursionError")],
+)
+def test_check_on_an_entry_it_cannot_read_exits_2_not_1(
+    content: str | None, said: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 1 means problems were found; an entry that cannot be read is exit 2, as for make."""
+    path = tmp_path / "entry.json"
+    if content is not None:
+        path.write_text(content)
+    assert adc_reference.main(["check", str(path)]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and said in out.err
+
+
+def test_the_conformance_workflow_does_not_keep_the_checkout_s_credentials() -> None:
+    """The job runs a pull request's code; the token must not stay in .git/config."""
+    workflow = (HERE.parents[1] / ".github" / "workflows"
+                / "agentic-datacenter-benchmark-conformance.yml").read_text()  # fmt: skip
+    assert "persist-credentials: false" in workflow

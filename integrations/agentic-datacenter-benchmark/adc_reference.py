@@ -16,11 +16,18 @@ record of a benchmark result. It does not establish that the gate behaved as the
 result says, and it never changes whether the Trust Record itself verifies.
 
 ``make`` accepts a record only when it is what a benchmark result writes: schema
-``adc-provenance/v1``, product ``Agentic-Datacenter``, a label that is not a
-development run, ``benchmark_version`` with ``frozen: true``, a 40-character
-``code_commit``, and ``files`` naming ``result_card.json``, each file by a plain
-relative name with its SHA-256. The entry's ``resolver`` is the repository the record
-is kept in, the one its URL names; a check refuses any other.
+``adc-provenance/v1``, product ``Agentic-Datacenter``, the label ``benchmark result``
+exactly, ``benchmark_version`` with ``frozen: true``, a 40-character ``code_commit``,
+and ``files`` naming ``result_card.json``, each file by a plain relative name with its
+SHA-256. The entry's ``resolver`` is the repository the record is kept in, the one its
+URL names; a check refuses any other.
+
+An attestation counts only when its statement names the record as its subject and
+was made by the attesting workflow on the branch it must run from: for
+``agentic-datacenter/agentic-datacenter``, ``bench-runner.yml`` on ``refs/heads/main``;
+for any other repository, a workflow of that repository on its default branch, as the
+GitHub API names it. A run from another branch, a pull request or a tag does not
+count, since such a ref can change what the workflow runs.
 """
 
 from __future__ import annotations
@@ -41,12 +48,14 @@ from typing import Any
 #: The relation of the entry. ``rel`` is open in trace-v0.2; this value is not registered.
 REL = "benchmark-result"
 SCHEMA = "adc-provenance/v1"
-#: The label of a run on a moving branch: not a benchmark result.
-DEVELOPMENT = "development run, not a benchmark result"
+#: The label bench.py writes for a frozen run with the scripted agents, and the only
+#: one a benchmark result has. A frozen run with a language-model agent, or one on a
+#: facility of its owner, is labelled otherwise and is not a benchmark result.
+BENCHMARK = "benchmark result"
 #: What a benchmark result's record hashes: each part of the frozen benchmark version.
 VERSION_PARTS = ("agents", "contract_library", "oracle", "profile", "scenario_library")
 #: One segment of a path: plain characters, never ``.`` or ``..``.
-SEGMENT = r"(?!\.\.?/)[A-Za-z0-9_-][A-Za-z0-9._-]*"
+SEGMENT = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 #: A record's URL names one commit, so the bytes behind it cannot move.
 RECORD_URL = re.compile(
     rf"https://raw\.githubusercontent\.com/(?P<repo>[A-Za-z0-9-]+/{SEGMENT})/"
@@ -62,13 +71,20 @@ HOSTS = ("https://raw.githubusercontent.com/", API)
 #: answers a shared address, such as a CI runner's, only until its rate limit is used up.
 TOKENS = ("GITHUB_TOKEN", "GH_TOKEN")
 ATTESTATIONS = "https://api.github.com/repos/{repo}/attestations/sha256:{digest}"
+#: Where the GitHub API names a repository's default branch.
+REPOSITORY = "https://api.github.com/repos/{repo}"
 MAX_BYTES = 64 * 1024 * 1024
-#: What a lookup over the network may raise: an http.client error is not an OSError.
-UNRESOLVED = (OSError, ValueError, http.client.HTTPException)
+#: What a lookup over the network, or parsing what it returns, may raise: an
+#: http.client error is not an OSError, and deeply nested JSON raises RecursionError.
+UNRESOLVED = (OSError, ValueError, http.client.HTTPException, RecursionError)
 #: The provenance an attestation must state.
 SLSA = "https://slsa.dev/provenance/v1"
-#: The workflow that attests a result, for a repository whose workflow is known.
-WORKFLOWS = {"agentic-datacenter/agentic-datacenter": ".github/workflows/bench-runner.yml"}
+#: The workflow that attests a result and the ref it must run from, for a repository
+#: whose workflow is known. Any other repository: a workflow of it on its default branch.
+WORKFLOWS = {
+    "agentic-datacenter/agentic-datacenter": (
+        ".github/workflows/bench-runner.yml", "refs/heads/main"),
+}
 
 Fetch = Callable[[str], bytes]
 
@@ -147,7 +163,7 @@ def record_problems(data: bytes) -> list[str]:
     """What makes *data* not the record of an Agentic-Datacenter benchmark result."""
     try:
         record = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ["not JSON"]
     if not isinstance(record, Mapping) or record.get("product") != "Agentic-Datacenter":
         return ["not an Agentic-Datacenter record"]
@@ -156,8 +172,8 @@ def record_problems(data: bytes) -> list[str]:
     label = record.get("label")
     if not isinstance(label, str) or not label.strip():
         return ["the record has no label"]
-    if label == DEVELOPMENT:
-        return ["the record is of a development run, not a benchmark result"]
+    if label != BENCHMARK:
+        return [f"the record is labelled {label[:80]!r}, not {BENCHMARK!r}: not a benchmark result"]
     version = record.get("benchmark_version")
     if not isinstance(version, Mapping):
         return ["the record names no benchmark version"]
@@ -208,7 +224,7 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
     listed = json.loads(data)["files"]
     base = url.rsplit("/", 1)[0]
     for name in files:
-        if name not in listed or not FILE_NAME.fullmatch(name):
+        if name not in listed:
             problems.append(f"{name} is not in the record")
             continue
         try:
@@ -229,15 +245,31 @@ def check(entry: Mapping[str, Any], get: Fetch = fetch, files: Sequence[str] = (
             elif not found.get("attestations"):
                 problems.append("attestations: GitHub holds none of the record")
             else:
-                problems += attestation_problems(found["attestations"], match["repo"], digest(data))
+                problems += _attested(found["attestations"], match["repo"], digest(data), get)
     return problems
 
 
-def signer(attestation: object, record_digest: str) -> str | None:
-    """The workflow an attestation says signed it, as ``owner/repo:path``, if it is of the record.
+def _attested(found: object, repo: str, record_digest: str, get: Fetch) -> list[str]:
+    """attestation_problems, with the ref asked of GitHub for a repository not in WORKFLOWS."""
+    known = WORKFLOWS.get(repo.lower())
+    if known:
+        return attestation_problems(found, repo, record_digest, known[1])
+    try:
+        answer = json.loads(get(REPOSITORY.format(repo=repo)))
+    except UNRESOLVED as exc:
+        return [f"attestations unresolved: the default branch: {_why(exc)}"]
+    branch = answer.get("default_branch") if isinstance(answer, Mapping) else None
+    if not isinstance(branch, str) or not branch:
+        return ["attestations unresolved: the GitHub API names no default branch"]
+    return attestation_problems(found, repo, record_digest, f"refs/heads/{branch}")
 
-    This reads the attestation's statement as GitHub returns it. It does not check the
-    signature over it or the certificate; ``gh attestation verify`` does.
+
+def signer(attestation: object, record_digest: str) -> str | None:
+    """The workflow that signed an attestation of the record, as ``owner/repo:path@ref``.
+
+    The builder must be exactly ``{repository}/{path}@{ref}`` of that workflow. This reads
+    the attestation's statement as GitHub returns it. It does not check the signature
+    over it or the certificate; ``gh attestation verify`` does.
     """
     try:
         envelope = attestation["bundle"]["dsseEnvelope"]  # type: ignore[index]
@@ -249,32 +281,35 @@ def signer(attestation: object, record_digest: str) -> str | None:
             return None
         workflow = statement["predicate"]["buildDefinition"]["externalParameters"]["workflow"]
         repository, path = str(workflow["repository"]), str(workflow["path"])
+        ref = str(workflow["ref"])
         builder = str(statement["predicate"]["runDetails"]["builder"]["id"])
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return None
     prefix = "https://github.com/"
-    if not repository.startswith(prefix) or not builder.startswith(f"{repository}/{path}@"):
+    if not repository.startswith(prefix) or builder != f"{repository}/{path}@{ref}":
         return None
-    return f"{repository[len(prefix):]}:{path}"
+    return f"{repository[len(prefix):]}:{path}@{ref}"
 
 
-def attestation_problems(found: object, repo: str, record_digest: str) -> list[str]:
-    """Whether an attestation of the record was made by a workflow of the record's repository.
+def attestation_problems(found: object, repo: str, record_digest: str, ref: str) -> list[str]:
+    """Whether an attestation of the record was made by a workflow of its repository on *ref*.
 
     For a repository whose attesting workflow is known (:data:`WORKFLOWS`), it must be
     that workflow.
     """
     signers = [signer(a, record_digest) for a in found] if isinstance(found, list) else []
     named = sorted({s for s in signers if s})
-    want = WORKFLOWS.get(repo.lower())
+    known = WORKFLOWS.get(repo.lower())
+    want = known[0] if known else None
     for name in named:
-        owner_repo, path = name.split(":", 1)
-        if owner_repo.lower() == repo.lower() and (want is None or path == want):
+        owner_repo, rest = name.split(":", 1)
+        path, made_on = rest.rsplit("@", 1)
+        if owner_repo.lower() == repo.lower() and made_on == ref and (want is None or path == want):
             return []
     if not named:
         return ["attestations: none states the record as its subject and the workflow that made it"]
     return [f"attestations: made by {', '.join(named)}, not by "
-            f"{repo + ':' + want if want else 'a workflow of ' + repo}"]
+            f"{repo + ':' + want if want else 'a workflow of ' + repo}@{ref}"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -297,8 +332,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"adc_reference: {exc}", file=sys.stderr)
             return 2
         return 0
-    with open(args.entry, encoding="utf-8") as handle:
-        entry = json.load(handle)
+    try:
+        with open(args.entry, encoding="utf-8") as handle:
+            entry = json.load(handle)
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"adc_reference: {args.entry}: {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+        return 2
+    if not isinstance(entry, Mapping):
+        print(f"adc_reference: {args.entry}: not a JSON object", file=sys.stderr)
+        return 2
     problems = check(entry, files=args.file, attestations=args.attestations)
     for problem in problems:
         print(problem)

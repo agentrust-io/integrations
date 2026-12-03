@@ -27,7 +27,7 @@
   },
   "references": [
     {
-      "digest": "sha256:c0fc5abefcf7e4f527f2fc41b1708efc64f0a636f857225673bb40522b4dff7b",
+      "digest": "sha256:abdd2af10237dacab9abc4e8920b0ef80bbc4381425167370517c32f4fac87d0",
       "id": "https://raw.githubusercontent.com/example-org/example-gate/1111111111111111111111111111111111111111/results/example/provenance.json",
       "rel": "benchmark-result",
       "resolver": "https://github.com/example-org/example-gate"
@@ -37,6 +37,6 @@
     "measurement": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "platform": "software-only"
   },
-  "signature": "335tpOtOwLAegjwVG8v_cpOvtdWfYiTVijNOcWV0tXFtLT0ohgqR6n1aUhOL2t4lkDkyk5owdZbQFELAKe8lCw",
+  "signature": "xP32dktu74lxEci40OAjztCJ-uao3ku8TneLEeC8ckDEKUEO_C1aojUnb-oZCtRif06RWZLg4U1ohbJRjNJLCg",
   "subject": "spiffe://trust.example.org/agent/governance-gate"
 }
