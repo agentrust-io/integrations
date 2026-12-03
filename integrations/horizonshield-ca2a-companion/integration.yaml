@@ -9,7 +9,7 @@ maintainer:
   github: ogasurfproject-jpg
 repository: https://github.com/ogasurfproject-jpg/horizon-shield
 license: MIT
-tier: community
+tier: verified
 marketplace:
   category: Evidence & receipts
   mark: MU
