@@ -7,7 +7,7 @@ dependencies = [
   "agentrust-trace==0.10.0",
   "cryptography==50.0.1",
   "http-message-signatures==2.0.1",
-  "joserfc==1.7.5",
+  "joserfc==1.7.6",
   "jsonschema[format]==4.26.0",
   "pydantic==2.13.5",
     "requests==2.33.0",
