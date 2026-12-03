@@ -1,6 +1,6 @@
 {
   "catalog_version": 1,
-  "count": 51,
+  "count": 52,
   "integrations": [
     {
       "name": "Claude Code",
@@ -248,6 +248,30 @@
         "budget",
         "spend",
         "cost"
+      ]
+    },
+    {
+      "name": "Agentic-Datacenter benchmark result references",
+      "package_name": "Agentic-Datacenter benchmark result references",
+      "vendor": "Agentic-Datacenter",
+      "description": "A TRACE Trust Record of an agent-governance gate cites the gate's published Agentic-Datacenter benchmark result through a references entry, checked for digest match against the result's record.",
+      "path": "integrations/agentic-datacenter-benchmark",
+      "url": "https://github.com/agentrust-io/integrations/tree/main/integrations/agentic-datacenter-benchmark",
+      "homepage": null,
+      "repository": "https://github.com/agentic-datacenter/agentic-datacenter",
+      "tier": "community",
+      "stack": [
+        "TRACE"
+      ],
+      "category": "Evidence & receipts",
+      "mark": "ADC",
+      "featured": null,
+      "keywords": [
+        "benchmark",
+        "governance-gate",
+        "references",
+        "provenance",
+        "simulation"
       ]
     },
     {

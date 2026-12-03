@@ -1,0 +1,19 @@
+{
+  "cases": {
+    "01-result-cited.json": {
+      "record_verifies": true,
+      "reference": []
+    },
+    "02-digest-not-the-record.json": {
+      "record_verifies": true,
+      "reference": [
+        "the resolved bytes are not the cited bytes"
+      ]
+    }
+  },
+  "signer_jwk": {
+    "crv": "Ed25519",
+    "kty": "OKP",
+    "x": "xjN2ztotcVeA3GOyFOe85OAqN3VNSZjeW_rXOzxQeC0"
+  }
+}
