@@ -1,6 +1,6 @@
 # Generated requirement lock review
 
-Integrations-only advisory pilot authorized in PR #394 on 3 December 2026. The source validator merged in agentrust-io/weight-custody-manifest#249; this port includes its repository-relative path-diagnostic correction. Imran owns pilot triage with the Integrations maintainers. This does not adopt the policy in other repositories.
+Integrations-only advisory pilot authorized in PR #394 on 3 December 2026. The source validator merged in agentrust-io/weight-custody-manifest#249; this port includes its repository-relative path-diagnostic correction. Carlos (@carloshvp) owns pilot triage with the Integrations maintainers. This does not adopt the policy in other repositories.
 
 The read-only PR job runs blocking standard-library regression controls, then compares changed requirements/*.txt files against the PR base. During the pilot the comparison step is advisory (`continue-on-error: true`): findings remain visible in the Actions log, but do not fail the job. The checker itself returns failure for removed package/extras/marker identities, malformed or absent SHA-256 hashes, duplicate identities and lock deletion. Renames are enumerated as a deletion and addition, so moving a lock (with or without dependency loss) requires explicit maintainer review instead of treating it only as a new baseline. Version and SHA-256 hash-set changes are reported for human review; hash ordering and duplicate identical hashes are ignored. New locks receive only a structural check because no prior dependency baseline exists.
 
