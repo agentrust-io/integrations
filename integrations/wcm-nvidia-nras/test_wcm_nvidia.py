@@ -345,19 +345,20 @@ def _release(**gpu_overrides: object):
 
 
 def test_the_report_is_refused_by_the_release_gate() -> None:
-    """An adapted report releases no key, and the reason is the unstated mode."""
+    """An adapted report releases no key, because unverified evidence cannot establish GPU mode."""
     decision, gpu = _release()
 
     assert decision.released is False
     assert decision.key is None
     assert gpu.passed is False
-    assert "unstated" in gpu.detail
+    assert "not cryptographically verified" in gpu.detail
 
 
-def test_only_the_signed_manifest_waives_the_mode() -> None:
-    """require_cc_mode: false is the existing waiver. This adapter never sets it."""
+def test_mode_waiver_does_not_waive_evidence_verification() -> None:
+    """The mode waiver alone must not release a key for synthetic evidence."""
     decision, gpu = _release(require_cc_mode=False)
 
-    assert decision.released is True
+    assert decision.released is False
+    assert decision.key is None
     assert gpu.passed is True
     assert "waived" in gpu.detail
