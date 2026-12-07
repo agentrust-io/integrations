@@ -139,3 +139,12 @@ published memory-bus attacks reach GPU-adjacent memory as well as CPU memory.
 
 - Specification and documentation: <https://wcm.agentrust-io.com>
 - SDK: <https://pypi.org/project/weight-custody-manifest/>
+
+### WCM 0.34.0 compatibility verification
+
+The integration CI now uses the published WCM 0.34.0 SDK. Unverified GPU
+evidence cannot establish confidential-compute mode. Setting `require_cc_mode`
+to false waives only that mode check; it does not waive evidence verification
+or authorize key release. The synthetic adapter tests assert that no key is
+released in either case. This is software regression evidence, not live GPU
+validation. Historical run results above describe their stated SDK versions.
