@@ -14,4 +14,4 @@ agentrust-trace-adapters==0.2.0
 agentrust-trace-tests==0.6.2
 rfc8785
 pytest
-packaging>=24
+packaging>=26.4
