@@ -1,0 +1,26 @@
+name: Agentic-Datacenter benchmark result references
+vendor: Agentic-Datacenter
+integrates_with:
+  - trace
+description: >-
+  A TRACE Trust Record of an agent-governance gate cites the gate's published
+  Agentic-Datacenter benchmark result through a references entry, checked for
+  digest match against the result's record.
+maintainer:
+  github: darklordVirtual
+repository: https://github.com/agentic-datacenter/agentic-datacenter
+license: Apache-2.0
+tier: community
+marketplace:
+  category: Evidence & receipts
+  mark: ADC
+  keywords: [benchmark, governance-gate, references, provenance, simulation]
+# Role. The referenced object is another party's evidence: the record
+# (provenance.json) that an Agentic-Datacenter benchmark run wrote beside its
+# result card, which GitHub attested for the run that made it. The Trust Records
+# here are fixtures signed by a demo key derived from a published seed, so this
+# integration issues no Trust Record of its own and declares no conformance level.
+trace_roles:
+  - external-evidence-source
+tested_against:
+  agentrust-trace: "0.11.0"
