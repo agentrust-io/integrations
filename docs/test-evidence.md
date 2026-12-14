@@ -67,7 +67,7 @@ minimum version floor is insufficient. It neither raises nor changes that floor.
 `--observe-package langchain-core --observe-package langgraph` records the installed
 framework versions separately from the schema-limited `tested_against` block.
 The LangChain workflow requests both observations (its existing lock pins
-langchain-core 1.6.3 and langgraph 1.2.12). Extra observations do not declare a
+langchain-core 1.6.3 and langgraph 1.2.14). Extra observations do not declare a
 supported version range, establish compatibility or measure dependency usage.
 A requested distribution with no installed metadata is inconsistent. Unrequested
 framework/transitive distributions remain outside this receipt's observation.
