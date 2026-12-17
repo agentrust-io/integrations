@@ -96,6 +96,18 @@ def _post(url: str, payload: dict, token: str) -> dict:
         return json.loads(exc.read())
 
 
+
+def _refusal(body: dict) -> tuple[str, str] | None:
+    """(error_code, message) when cMCP refused the call, else None. Reads both
+    shapes cMCP has used: a tool error (isError) and the earlier JSON-RPC error."""
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError"):
+        return result.get("_cmcp", {}).get("error_code", "?"), result["content"][0]["text"]
+    if isinstance(body.get("error"), dict):
+        error = body["error"]
+        return error.get("data", {}).get("error_code", "?"), error.get("message", "?")
+    return None
+
 def _assert_port_free(port: int, what: str) -> None:
     """Refuse to start if something already owns the port.
 
@@ -200,9 +212,9 @@ def main() -> None:
                 "_cmcp": {"workflow_id": "demo-02"},
             },
         }, token)
-        error = body.get("error", {})
-        code = error.get("data", {}).get("error_code", "?")
-        print(f'  HTTP 403 -- {error.get("message", "?")} [{code}]')
+        refused = _refusal(body)
+        code, message = refused if refused is not None else ("?", f"not refused: {body}")
+        print(f"  REFUSED -- {message} [{code}]")
         print('  Cedar forbid rule matched: Action::"WriteFile" denied by v2 policy')
 
         # Step 4: get v2 TRACE claim via read_file
