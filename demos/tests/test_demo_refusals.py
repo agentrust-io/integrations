@@ -8,8 +8,8 @@ import io
 import json
 import pathlib
 import sys
-from typing import Any
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -127,7 +127,11 @@ def _policy_swap_launcher(monkeypatch, tmp_path, response):
     processes = [Mock(), Mock()]
     for process in processes:
         process.poll.return_value = None
+    import subprocess
+
     monkeypatch.setattr(module, "subprocess", SimpleNamespace(
+        # The real exception class: the demo's cleanup catches it.
+        TimeoutExpired=subprocess.TimeoutExpired,
         Popen=Mock(side_effect=processes), run=Mock(),
         check_output=Mock(side_effect=["hash v1", "hash v1", "hash v2"])))
     post = Mock(side_effect=[response[0], SUCCESS[0]])
