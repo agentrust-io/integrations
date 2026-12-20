@@ -49,17 +49,42 @@ def mcp_call(name, arguments):
     })
 
 
-def _refusal(body, status):
-    """(error_code, message) when cMCP refused the call, else None. Reads both
-    shapes cMCP has used: a tool error (isError, HTTP 200) and the earlier
-    JSON-RPC error with HTTP 403."""
-    result = body.get("result") if isinstance(body, dict) else None
-    if isinstance(result, dict) and result.get("isError"):
-        return result.get("_cmcp", {}).get("error_code", "?"), result["content"][0]["text"]
-    if status == 403 and isinstance(body, dict) and isinstance(body.get("error"), dict):
-        error = body["error"]
-        return error.get("data", {}).get("error_code", "?"), error.get("message", "?")
+#: cMCP's code for a call its policy refused (cMCP docs/spec/error-codes.md).
+POLICY_DENY = "POLICY_DENY"
+
+
+def _text(result):
+    content = result.get("content")
+    first = content[0] if isinstance(content, list) and content else None
+    return str(first.get("text", "")) if isinstance(first, dict) else ""
+
+
+def _refusal(body):
+    """(error_code, message) when cMCP's policy refused the call, else None. Reads
+    both shapes cMCP has used: a tool error (isError, HTTP 200) carrying
+    POLICY_DENY in _cmcp, and the earlier JSON-RPC error (HTTP 403) carrying it
+    in error.data. A tool that failed on its own, or another error, is not a
+    refusal."""
+    if not isinstance(body, dict):
+        return None
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError") is True:
+        meta = result.get("_cmcp")
+        if isinstance(meta, dict) and meta.get("error_code") == POLICY_DENY:
+            return POLICY_DENY, _text(result)
+        return None
+    error = body.get("error")
+    if isinstance(error, dict):
+        data = error.get("data")
+        if isinstance(data, dict) and data.get("error_code") == POLICY_DENY:
+            return POLICY_DENY, str(error.get("message", "denied by policy"))
     return None
+
+
+def _succeeded(body, status):
+    """Whether the tool ran and answered: HTTP 200 with a result that is not an error."""
+    return (status == 200 and isinstance(body, dict) and isinstance(body.get("result"), dict)
+            and body["result"].get("isError") is not True)
 
 
 def main():
@@ -74,7 +99,7 @@ def main():
         "path": "hello.txt",
         "content": "Written under Cedar enforcement at agentrust CC Summit 2026\n",
     })
-    if status == 200 and _refusal(body, status) is None:
+    if _succeeded(body, status):
         text = body["result"]["content"][0]["text"]
         cmcp = body["result"].get("_cmcp", {})
         session_id = cmcp.get("session_id")
@@ -88,24 +113,26 @@ def main():
     print()
     print("[2/3] read_file   [Cedar: permit]")
     body, status = mcp_call("read_file", {"path": "hello.txt"})
-    if status == 200 and _refusal(body, status) is None:
+    if _succeeded(body, status):
         text = body["result"]["content"][0]["text"]
         session_id = body["result"].get("_cmcp", {}).get("session_id") or session_id
         print(f"      ALLOWED  content={text.strip()!r}")
     else:
         print(f"      ERROR {status}: {body}")
+        sys.exit(1)
 
     # list_dir -- Cedar: forbid
     print()
     print("[3/3] list_dir    [Cedar: forbid]")
     body, status = mcp_call("list_dir", {})
-    refused = _refusal(body, status)
+    refused = _refusal(body)
     if refused is not None:
         code, message = refused
         print(f"      REFUSED -- {message} [{code}]")
         print("      Cedar forbid matched: resource.tool_name == \"list_dir\"")
     else:
-        print(f"      unexpected {status}: {body}")
+        print(f"      NOT REFUSED by policy ({status}): {body}")
+        sys.exit(1)
 
     # close session -> signed TRACE claim
     print()
