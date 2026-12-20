@@ -4,9 +4,13 @@ that failed on its own, in both shapes cMCP has sent a refusal in."""
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
 import pathlib
 import sys
 from typing import Any
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -65,12 +69,74 @@ def test_the_policy_swap_demo_reads_a_refusal_only_as_one(response, refused):
     assert (module._refusal(response[0]) is not None) is refused
 
 
-def test_the_policy_swap_demo_stops_when_the_refusal_is_missing(monkeypatch):
-    """The v2 write must be refused: without it the demo exits non-zero instead of
-    claiming a Cedar match."""
-    source = (DEMOS / "demo-02-policy-swap/run.py").read_text()
-    assert 'sys.exit(f"  NOT REFUSED by policy' in source
-    assert 'not refused: {body}' not in source
+@pytest.mark.parametrize("response", [SUCCESS, TOOL_FAILURE, UPSTREAM_FAILURE, PROTOCOL_ERROR])
+def test_the_policy_swap_demo_stops_when_the_refusal_is_missing(
+        monkeypatch, tmp_path, capfd, response):
+    module, post, processes = _policy_swap_launcher(monkeypatch, tmp_path, response)
+
+    with pytest.raises(SystemExit) as stopped:
+        module.main()
+
+    # sys.exit(message) gives a nonzero process exit, not a successful return or
+    # an unrelated unpacking error after a removed denial guard.
+    assert isinstance(stopped.value.code, str)
+    assert "NOT REFUSED by policy" in stopped.value.code
+    output = capfd.readouterr().out
+    assert 'Cedar forbid rule matched' not in output
+    assert 'REFUSED --' not in output
+    assert post.call_count == 1
+    assert not module.V2_CLAIM_PATH.exists()
+    for process in processes:
+        process.terminate.assert_called_once()
+        process.wait.assert_called_once_with(timeout=5)
+
+
+@pytest.mark.parametrize("response", [TOOL_ERROR_REFUSAL, LEGACY_REFUSAL])
+def test_the_policy_swap_demo_continues_after_a_real_refusal(
+        monkeypatch, tmp_path, capfd, response):
+    module, post, processes = _policy_swap_launcher(monkeypatch, tmp_path, response)
+
+    module.main()
+
+    output = capfd.readouterr().out
+    assert 'REFUSED --' in output
+    assert 'Cedar forbid rule matched' in output
+    assert post.call_count == 2
+    assert module.V2_CLAIM_PATH.exists()
+    assert module.subprocess.run.call_count == 3  # hashes, old-policy verify, new-policy verify
+    for process in processes:
+        process.terminate.assert_called_once()
+
+
+def _policy_swap_launcher(monkeypatch, tmp_path, response):
+    """Execute main() with only filesystem, process and transport boundaries faked.
+
+    Outcome parsing, refusal guard and reporting all remain real. No services,
+    ports, installed cmcp executable or external network are needed.
+    """
+    module = _load("demo-02-policy-swap/run.py")
+    claim = tmp_path / "trace-claim.json"
+    claim.write_text(json.dumps({"gateway": {"catalog": {"hash": "catalog"}}}))
+    monkeypatch.setattr(module, "SCRIPT_DIR", tmp_path)
+    monkeypatch.setattr(module, "CLAIM_PATH", claim)
+    monkeypatch.setattr(module, "V2_CLAIM_PATH", tmp_path / "trace-claim-v2.json")
+    monkeypatch.setenv("CMCP_BEARER_TOKEN", "test-only-token")
+    for name in ("_assert_port_free", "_wait_for_port", "_wait_for_port_release"):
+        monkeypatch.setattr(module, name, Mock())
+    monkeypatch.setattr(module, "_find_cmcp", lambda: "cmcp")
+    processes = [Mock(), Mock()]
+    for process in processes:
+        process.poll.return_value = None
+    monkeypatch.setattr(module, "subprocess", SimpleNamespace(
+        Popen=Mock(side_effect=processes), run=Mock(),
+        check_output=Mock(side_effect=["hash v1", "hash v1", "hash v2"])))
+    post = Mock(side_effect=[response[0], SUCCESS[0]])
+    monkeypatch.setattr(module, "_post", post)
+    v2_claim = {"trace": {"policy": {"bundle_hash": "v2"}},
+                "gateway": {"catalog": {"hash": "catalog"}}}
+    monkeypatch.setattr(module.urllib.request, "urlopen",
+                        lambda *args, **kwargs: io.BytesIO(json.dumps(v2_claim).encode()))
+    return module, post, processes
 
 
 @pytest.mark.parametrize(("response", "status_code", "kind"), [
