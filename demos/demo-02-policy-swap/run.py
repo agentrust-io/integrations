@@ -96,6 +96,33 @@ def _post(url: str, payload: dict, token: str) -> dict:
         return json.loads(exc.read())
 
 
+
+#: cMCP's code for a call its policy refused (cMCP docs/spec/error-codes.md).
+POLICY_DENY = "POLICY_DENY"
+
+
+def _refusal(body: dict) -> tuple[str, str] | None:
+    """(error_code, message) when cMCP's policy refused the call, else None. Reads
+    both shapes cMCP has used: a tool error (isError) carrying POLICY_DENY in
+    _cmcp, and the earlier JSON-RPC error carrying it in error.data. A tool that
+    failed on its own, or a call that succeeded, is not a refusal."""
+    if not isinstance(body, dict):
+        return None
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError") is True:
+        meta = result.get("_cmcp")
+        if isinstance(meta, dict) and meta.get("error_code") == POLICY_DENY:
+            content = result.get("content")
+            first = content[0] if isinstance(content, list) and content else {}
+            return POLICY_DENY, str(first.get("text", "") if isinstance(first, dict) else "")
+        return None
+    error = body.get("error")
+    if isinstance(error, dict):
+        data = error.get("data")
+        if isinstance(data, dict) and data.get("error_code") == POLICY_DENY:
+            return POLICY_DENY, str(error.get("message", "denied by policy"))
+    return None
+
 def _assert_port_free(port: int, what: str) -> None:
     """Refuse to start if something already owns the port.
 
@@ -200,9 +227,11 @@ def main() -> None:
                 "_cmcp": {"workflow_id": "demo-02"},
             },
         }, token)
-        error = body.get("error", {})
-        code = error.get("data", {}).get("error_code", "?")
-        print(f'  HTTP 403 -- {error.get("message", "?")} [{code}]')
+        refused = _refusal(body)
+        if refused is None:
+            sys.exit(f"  NOT REFUSED by policy: the v2 policy should have denied write_file: {body}")
+        code, message = refused
+        print(f"  REFUSED -- {message} [{code}]")
         print('  Cedar forbid rule matched: Action::"WriteFile" denied by v2 policy')
 
         # Step 4: get v2 TRACE claim via read_file
@@ -212,6 +241,8 @@ def main() -> None:
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "read_file", "arguments": {"path": "hello.txt"}, "_cmcp": {"workflow_id": "demo-02"}},
         }, token)
+        if not isinstance(r1.get("result"), dict) or r1["result"].get("isError") is True:
+            sys.exit(f"  read_file failed, so there is no v2 claim to show: {r1}")
         session_id = r1["result"]["_cmcp"]["session_id"]
 
         close_req = urllib.request.Request(

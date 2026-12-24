@@ -65,6 +65,62 @@ def _post(url, payload, timeout=20):
             return {"error": raw.decode(errors="replace")}, exc.code
 
 
+#: cMCP's code for a call its policy refused (cMCP docs/spec/error-codes.md).
+POLICY_DENY = "POLICY_DENY"
+#: The codes cMCP sends when it refuses a call (docs/spec/error-codes.md): a
+#: decision, not an outage, so the client gets a 403 with the code. The others
+#: it sends for a call that failed (UPSTREAM_UNAVAILABLE, UPSTREAM_TOOL_ERROR,
+#: TEE_FAULT, MCP_INVALID_PARAMS) are errors, as is a tool's own failure.
+REFUSALS = frozenset({POLICY_DENY, "KILL_SWITCH_TRIPPED", "TOOL_NOT_IN_CATALOG",
+                      "CATALOG_DRIFT_DETECTED", "ATTESTATION_STALE",
+                      "POLICY_SIGNING_KEY_REVOKED", "RESPONSE_SIZE_EXCEEDED"})
+
+
+def _refusal(result):
+    """(cMCP's details, message) when cMCP refused the call, else None. Reads
+    both shapes cMCP has used: a tool error (isError, HTTP 200) with the code in
+    _cmcp, and a JSON-RPC error (the earlier shape, and TOOL_NOT_IN_CATALOG now)
+    with it in error.data. A tool that failed on its own is not a refusal."""
+    if not isinstance(result, dict):
+        return None
+    payload = result.get("result")
+    if isinstance(payload, dict) and payload.get("isError") is True:
+        meta = payload.get("_cmcp")
+        if isinstance(meta, dict) and meta.get("error_code") in REFUSALS:
+            content = payload.get("content")
+            first = content[0] if isinstance(content, list) and content else {}
+            text = first.get("text") if isinstance(first, dict) else None
+            return meta, str(text or "refused by the gateway")
+        return None
+    error = result.get("error")
+    if isinstance(error, dict):
+        data = error.get("data")
+        if isinstance(data, dict) and data.get("error_code") in REFUSALS:
+            return data, str(error.get("message", "refused by the gateway"))
+    return None
+
+
+def _succeeded(result, status):
+    """Whether the tool ran and answered: HTTP 200 with a result that is not an error."""
+    return (status == 200 and isinstance(result, dict) and isinstance(result.get("result"), dict)
+            and result["result"].get("isError") is not True)
+
+
+def _failure(result):
+    """What a failed call said, briefly, for the error the client gets."""
+    if isinstance(result, dict):
+        payload = result.get("result")
+        if isinstance(payload, dict):
+            content = payload.get("content")
+            first = content[0] if isinstance(content, list) and content else {}
+            if isinstance(first, dict) and first.get("text"):
+                return str(first["text"])[:200]
+        error = result.get("error")
+        if isinstance(error, dict):
+            return str(error.get("message", "error"))[:200]
+    return str(result)[:200]
+
+
 def redact(text):
     """Strip identifiers before anything leaves the boundary. Returns (text, hits)."""
     hits = []
@@ -134,16 +190,27 @@ async def chat_completions(request: Request) -> JSONResponse:
                    "_cmcp": {"workflow_id": "model-gateway-demo"}},
     })
 
-    if "error" in result:
-        err = result["error"]
-        data = err.get("data", {}) if isinstance(err, dict) else {}
-        advice = data.get("advice", {}) or {}
-        # Deny is returned in the shape an OpenAI client already understands.
+    refused = _refusal(result)
+    if refused is None and not _succeeded(result, status):
+        # The call failed for another reason (the tool's own error, an upstream
+        # failure, a gateway fault, a protocol error): an error, not a refusal.
         return JSONResponse({"error": {
-            "message": advice.get("reason") or err.get("message", "denied by policy")
-            if isinstance(err, dict) else str(err),
-            "type": "policy_denied",
-            "code": data.get("error_code", "POLICY_DENY"),
+            "message": f"the model call failed: {_failure(result)}",
+            "type": "upstream_error",
+            "code": "TOOL_ERROR",
+        }}, status_code=502)
+    if refused is not None:
+        data, message = refused
+        advice = data.get("advice", {}) or {}
+        # Deny is returned in the shape an OpenAI client already understands:
+        # policy_denied for a Cedar decision, gateway_refused for another refusal
+        # (an unknown tool, drift, stale attestation, the kill switch), each with
+        # cMCP's code.
+        code = data["error_code"]  # one of REFUSALS, as _refusal found it
+        return JSONResponse({"error": {
+            "message": advice.get("reason") or message,
+            "type": "policy_denied" if code == POLICY_DENY else "gateway_refused",
+            "code": code,
             "governance": {
                 "decision": "deny",
                 "advice": advice,
