@@ -918,7 +918,7 @@ uvicorn==0.58.0 \
     --hash=sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e \
     --hash=sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f
     # via cmcp-runtime
-weight-custody-manifest==0.32.0 \
-    --hash=sha256:79c8765372a7b85f7d3eb75ae5e9545e0c7c3c83cd346db25d1f8d678008a242 \
-    --hash=sha256:f25f1e8ce5f2da22f56256b7a4cefef2cb09060d5dfbc4da01337b5a2ab40864
+weight-custody-manifest==0.34.0 \
+    --hash=sha256:c5cdd2298b0b1a163cf34b0ba335d52af5f7241225924063b51e1c277099d157 \
+    --hash=sha256:d2c63940e5a77a665e29ed95f181a3f755fafa9af94e02571ef403e30fddc488
     # via -r requirements/../requirements.txt
