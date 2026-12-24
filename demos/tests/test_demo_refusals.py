@@ -108,7 +108,76 @@ def test_the_policy_swap_demo_continues_after_a_real_refusal(
         process.terminate.assert_called_once()
 
 
-def _policy_swap_launcher(monkeypatch, tmp_path, response):
+@pytest.mark.parametrize("read", [TOOL_FAILURE, UPSTREAM_FAILURE, PROTOCOL_ERROR,
+                                  TOOL_ERROR_REFUSAL])
+def test_the_policy_swap_demo_stops_when_there_is_no_v2_claim(monkeypatch, tmp_path, capfd, read):
+    """Step 4: a read that fails leaves no v2 claim to show, so the demo stops."""
+    module, post, processes = _policy_swap_launcher(monkeypatch, tmp_path,
+                                                    TOOL_ERROR_REFUSAL, read)
+
+    with pytest.raises(SystemExit) as stopped:
+        module.main()
+
+    assert isinstance(stopped.value.code, str)
+    assert "read_file failed, so there is no v2 claim to show" in stopped.value.code
+    assert post.call_count == 2
+    assert not module.V2_CLAIM_PATH.exists()
+    for process in processes:
+        process.terminate.assert_called_once()
+
+
+#: The call demos' three calls, in order, and which of them policy must refuse.
+CALL_DEMOS = {"demo-01-cmcp-in-action/call.py": 2, "demo-04-context-enforcement/call.py": 1,
+              "demo-05-compliance-domain/call.py": 2}
+
+
+def _call_demo(monkeypatch, tmp_path, demo, response):
+    """Run a call demo's main() with only the transport faked: the call policy
+    must refuse is answered by *response*, the others succeed, and the session
+    close returns a claim."""
+    module = _load(demo)
+    answers = [SUCCESS[0]] * 3
+    answers[CALL_DEMOS[demo]] = response[0]
+    calls = Mock(side_effect=[(body, response[1] if body is response[0] else 200)
+                              for body in answers])
+    close = Mock(return_value=({"trace": {}, "gateway": {}, "signature": "sig"}, 200))
+    monkeypatch.setattr(module, "WORKSPACE", tmp_path)
+    monkeypatch.setattr(module, "mcp_call", calls)
+    monkeypatch.setattr(module, "_post", close)
+    return module, calls, close
+
+
+@pytest.mark.parametrize("demo", CALL_DEMOS)
+@pytest.mark.parametrize("response", [SUCCESS, TOOL_FAILURE, UPSTREAM_FAILURE, PROTOCOL_ERROR])
+def test_a_call_demo_stops_when_the_refusal_is_missing(monkeypatch, tmp_path, capfd, demo,
+                                                       response):
+    module, calls, close = _call_demo(monkeypatch, tmp_path, demo, response)
+
+    with pytest.raises(SystemExit) as stopped:
+        module.main()
+
+    assert stopped.value.code == 1
+    output = capfd.readouterr().out
+    assert "NOT REFUSED by policy" in output and "REFUSED --" not in output
+    assert calls.call_count == CALL_DEMOS[demo] + 1  # stopped at the call policy must refuse
+    close.assert_not_called()
+    assert list(tmp_path.iterdir()) == []  # no claim written
+
+
+@pytest.mark.parametrize("demo", CALL_DEMOS)
+@pytest.mark.parametrize("response", [TOOL_ERROR_REFUSAL, LEGACY_REFUSAL])
+def test_a_call_demo_goes_on_after_a_real_refusal(monkeypatch, tmp_path, capfd, demo, response):
+    module, calls, close = _call_demo(monkeypatch, tmp_path, demo, response)
+
+    module.main()
+
+    assert "REFUSED --" in capfd.readouterr().out
+    assert calls.call_count == 3
+    close.assert_called_once()
+    assert len(list(tmp_path.glob("trace-claim*.json"))) == 1
+
+
+def _policy_swap_launcher(monkeypatch, tmp_path, response, read=SUCCESS):
     """Execute main() with only filesystem, process and transport boundaries faked.
 
     Outcome parsing, refusal guard and reporting all remain real. No services,
@@ -134,7 +203,7 @@ def _policy_swap_launcher(monkeypatch, tmp_path, response):
         TimeoutExpired=subprocess.TimeoutExpired,
         Popen=Mock(side_effect=processes), run=Mock(),
         check_output=Mock(side_effect=["hash v1", "hash v1", "hash v2"])))
-    post = Mock(side_effect=[response[0], SUCCESS[0]])
+    post = Mock(side_effect=[response[0], read[0]])
     monkeypatch.setattr(module, "_post", post)
     v2_claim = {"trace": {"policy": {"bundle_hash": "v2"}},
                 "gateway": {"catalog": {"hash": "catalog"}}}
@@ -143,13 +212,40 @@ def _policy_swap_launcher(monkeypatch, tmp_path, response):
     return module, post, processes
 
 
-@pytest.mark.parametrize(("response", "status_code", "kind"), [
-    (TOOL_ERROR_REFUSAL, 403, "policy_denied"), (LEGACY_REFUSAL, 403, "policy_denied"),
-    (TOOL_FAILURE, 502, "upstream_error"), (UPSTREAM_FAILURE, 502, "upstream_error"),
-    (PROTOCOL_ERROR, 502, "upstream_error"),
+def _tool_error(code: str) -> tuple[dict[str, Any], int]:
+    return ({"jsonrpc": "2.0", "id": 1, "result": {
+        "content": [{"type": "text", "text": "Refused"}], "isError": True,
+        "_cmcp": {"error_code": code, "call_id": "c1"}}}, 200)
+
+
+def _rpc_error(code: str, status: int = 200) -> tuple[dict[str, Any], int]:
+    return ({"jsonrpc": "2.0", "id": 1, "error": {
+        "code": -32602, "message": "Refused", "data": {"error_code": code}}}, status)
+
+
+@pytest.mark.parametrize(("response", "status_code", "kind", "code"), [
+    (TOOL_ERROR_REFUSAL, 403, "policy_denied", "POLICY_DENY"),
+    (LEGACY_REFUSAL, 403, "policy_denied", "POLICY_DENY"),
+    # Other refusals cMCP sends: a decision, with its code, not an outage.
+    (_tool_error("KILL_SWITCH_TRIPPED"), 403, "gateway_refused", "KILL_SWITCH_TRIPPED"),
+    (_tool_error("CATALOG_DRIFT_DETECTED"), 403, "gateway_refused", "CATALOG_DRIFT_DETECTED"),
+    (_tool_error("ATTESTATION_STALE"), 403, "gateway_refused", "ATTESTATION_STALE"),
+    (_tool_error("POLICY_SIGNING_KEY_REVOKED"), 403, "gateway_refused",
+     "POLICY_SIGNING_KEY_REVOKED"),
+    (_tool_error("RESPONSE_SIZE_EXCEEDED"), 403, "gateway_refused", "RESPONSE_SIZE_EXCEEDED"),
+    (_rpc_error("TOOL_NOT_IN_CATALOG"), 403, "gateway_refused", "TOOL_NOT_IN_CATALOG"),
+    (_rpc_error("ATTESTATION_STALE", 412), 403, "gateway_refused", "ATTESTATION_STALE"),
+    # A call that failed: an error.
+    (TOOL_FAILURE, 502, "upstream_error", "TOOL_ERROR"),
+    (UPSTREAM_FAILURE, 502, "upstream_error", "TOOL_ERROR"),
+    (_tool_error("UPSTREAM_UNAVAILABLE"), 502, "upstream_error", "TOOL_ERROR"),
+    (PROTOCOL_ERROR, 502, "upstream_error", "TOOL_ERROR"),
+    (({"jsonrpc": "2.0", "id": 1, "error": {"code": -32603, "message": "fault",
+                                            "data": {"error_code": "TEE_FAULT"}}}, 200),
+     502, "upstream_error", "TOOL_ERROR"),
 ])
 def test_the_model_gateway_demo_maps_a_refusal_to_403_and_a_failure_to_502(
-        monkeypatch, response, status_code, kind):
+        monkeypatch, response, status_code, kind, code):
     pytest.importorskip("starlette")
     pytest.importorskip("httpx")
     from starlette.testclient import TestClient
@@ -160,6 +256,7 @@ def test_the_model_gateway_demo_maps_a_refusal_to_403_and_a_failure_to_502(
         "/v1/chat/completions", json={"model": "m", "messages": [{"role": "user", "content": "hi"}]})
     assert answer.status_code == status_code
     assert answer.json()["error"]["type"] == kind
+    assert answer.json()["error"]["code"] == code
 
 
 def test_the_model_gateway_demo_answers_a_successful_call(monkeypatch):
