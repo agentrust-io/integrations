@@ -4,5 +4,10 @@
 # this file makes pip backtrack to 0.1.0 rather than report a conflict, and the demo
 # then dies at startup instead of at install time. See PR body.
 cmcp-runtime>=0.7.0
-weight-custody-manifest>=0.32.0,<0.33.0
+# agent-manifest 0.15.0 fixes GHSA-mf6q-rv52-q99x and earlier releases carry
+# GHSA-cf88-228w-w58h, GHSA-489r-r3g9-g24r, GHSA-32q9-m5rc-rp3w and
+# GHSA-4h34-92mg-g8hv. cmcp-runtime 0.7.1 caps it below 0.13, so without this
+# floor a re-lock trades cmcp 0.7.1 for agent-manifest 0.12.0.
+agent-manifest>=0.15.0
+weight-custody-manifest>=0.34.0,<0.35.0
 openai>=3.24.0
