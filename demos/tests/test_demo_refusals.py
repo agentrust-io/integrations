@@ -212,6 +212,16 @@ def _policy_swap_launcher(monkeypatch, tmp_path, response, read=SUCCESS):
     return module, post, processes
 
 
+#: Every refusal code but POLICY_DENY, written out so a code dropped from the
+#: demo's list fails here.
+REFUSAL_CODES = (
+    "POLICY_SIGNING_KEY_REVOKED", "TOOL_NOT_IN_CATALOG", "CATALOG_DRIFT_DETECTED", "CATALOG_DRIFT",
+    "ATTESTATION_STALE", "RESPONSE_SIZE_EXCEEDED", "RESPONSE_INJECTION_DETECTED",
+    "RESPONSE_SCHEMA_VIOLATION_STRICT", "SESSION_SENSITIVITY_POLICY_DENY",
+    "SESSION_RESET_REQUIRED", "KILL_SWITCH_TRIPPED",
+)
+
+
 def _tool_error(code: str) -> tuple[dict[str, Any], int]:
     return ({"jsonrpc": "2.0", "id": 1, "result": {
         "content": [{"type": "text", "text": "Refused"}], "isError": True,
@@ -226,15 +236,12 @@ def _rpc_error(code: str, status: int = 200) -> tuple[dict[str, Any], int]:
 @pytest.mark.parametrize(("response", "status_code", "kind", "code"), [
     (TOOL_ERROR_REFUSAL, 403, "policy_denied", "POLICY_DENY"),
     (LEGACY_REFUSAL, 403, "policy_denied", "POLICY_DENY"),
-    # Other refusals cMCP sends: a decision, with its code, not an outage.
-    (_tool_error("KILL_SWITCH_TRIPPED"), 403, "gateway_refused", "KILL_SWITCH_TRIPPED"),
-    (_tool_error("CATALOG_DRIFT_DETECTED"), 403, "gateway_refused", "CATALOG_DRIFT_DETECTED"),
-    (_tool_error("ATTESTATION_STALE"), 403, "gateway_refused", "ATTESTATION_STALE"),
-    (_tool_error("POLICY_SIGNING_KEY_REVOKED"), 403, "gateway_refused",
-     "POLICY_SIGNING_KEY_REVOKED"),
-    (_tool_error("RESPONSE_SIZE_EXCEEDED"), 403, "gateway_refused", "RESPONSE_SIZE_EXCEEDED"),
-    (_rpc_error("TOOL_NOT_IN_CATALOG"), 403, "gateway_refused", "TOOL_NOT_IN_CATALOG"),
-    (_rpc_error("ATTESTATION_STALE", 412), 403, "gateway_refused", "ATTESTATION_STALE"),
+    # Every other refusal, in both shapes: a decision, with its code, not an outage.
+    *[(shape(code), 403, "gateway_refused", code)
+      for code in REFUSAL_CODES for shape in (_tool_error, _rpc_error)],
+    # cMCP today sends catalog drift and stale attestation as a 503 JSON-RPC error.
+    (_rpc_error("CATALOG_DRIFT", 503), 403, "gateway_refused", "CATALOG_DRIFT"),
+    (_rpc_error("ATTESTATION_STALE", 503), 403, "gateway_refused", "ATTESTATION_STALE"),
     # A call that failed: an error.
     (TOOL_FAILURE, 502, "upstream_error", "TOOL_ERROR"),
     (UPSTREAM_FAILURE, 502, "upstream_error", "TOOL_ERROR"),

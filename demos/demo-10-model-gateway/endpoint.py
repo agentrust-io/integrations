@@ -67,13 +67,20 @@ def _post(url, payload, timeout=20):
 
 #: cMCP's code for a call its policy refused (cMCP docs/spec/error-codes.md).
 POLICY_DENY = "POLICY_DENY"
-#: The codes cMCP sends when it refuses a call (docs/spec/error-codes.md): a
-#: decision, not an outage, so the client gets a 403 with the code. The others
-#: it sends for a call that failed (UPSTREAM_UNAVAILABLE, UPSTREAM_TOOL_ERROR,
+#: The codes cMCP refuses a call with: a decision, not an outage, so the client
+#: gets a 403 with the code. They are the per-call refusals in cMCP's
+#: docs/spec/error-codes.md (some it records in its audit only, or reserves, and
+#: sends as POLICY_DENY for now), KILL_SWITCH_TRIPPED, and CATALOG_DRIFT, the name
+#: cMCP sends drift under until CATALOG_DRIFT_DETECTED.
+#: The codes for a call that failed (UPSTREAM_UNAVAILABLE, UPSTREAM_TOOL_ERROR,
 #: TEE_FAULT, MCP_INVALID_PARAMS) are errors, as is a tool's own failure.
-REFUSALS = frozenset({POLICY_DENY, "KILL_SWITCH_TRIPPED", "TOOL_NOT_IN_CATALOG",
-                      "CATALOG_DRIFT_DETECTED", "ATTESTATION_STALE",
-                      "POLICY_SIGNING_KEY_REVOKED", "RESPONSE_SIZE_EXCEEDED"})
+REFUSALS = frozenset({
+    POLICY_DENY, "POLICY_SIGNING_KEY_REVOKED", "TOOL_NOT_IN_CATALOG",
+    "CATALOG_DRIFT_DETECTED", "CATALOG_DRIFT", "ATTESTATION_STALE",
+    "RESPONSE_SIZE_EXCEEDED", "RESPONSE_INJECTION_DETECTED",
+    "RESPONSE_SCHEMA_VIOLATION_STRICT", "SESSION_SENSITIVITY_POLICY_DENY",
+    "SESSION_RESET_REQUIRED", "KILL_SWITCH_TRIPPED",
+})
 
 
 def _refusal(result):
