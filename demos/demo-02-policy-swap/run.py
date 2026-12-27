@@ -96,7 +96,6 @@ def _post(url: str, payload: dict, token: str) -> dict:
         return json.loads(exc.read())
 
 
-
 #: cMCP's code for a call its policy refused (cMCP docs/spec/error-codes.md).
 POLICY_DENY = "POLICY_DENY"
 
@@ -122,6 +121,7 @@ def _refusal(body: dict) -> tuple[str, str] | None:
         if isinstance(data, dict) and data.get("error_code") == POLICY_DENY:
             return POLICY_DENY, str(error.get("message", "denied by policy"))
     return None
+
 
 def _assert_port_free(port: int, what: str) -> None:
     """Refuse to start if something already owns the port.
