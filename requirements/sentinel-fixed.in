@@ -4,4 +4,4 @@
 # Lock the integration's runtime and conformance dependencies together.
 -r ../integrations/sentinel/requirements-dev.txt
 # The older runtime lock's urllib3 2.7.0 is affected by CVE-2026-97687.
-urllib3>=2.8.0
+urllib3>=2.8.1
