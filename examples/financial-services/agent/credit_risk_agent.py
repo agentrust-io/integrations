@@ -45,6 +45,18 @@ SCENARIOS = {
 }
 
 
+def _refusal(body):
+    """The error of a call cMCP refused or that failed, as {"message", "data"},
+    else None. cMCP returns it as a tool error (isError, HTTP 200) with its
+    error_code in result._cmcp; earlier releases returned a JSON-RPC error (HTTP
+    403, 502 or 503) with it in error.data. Both are read."""
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError") is True:
+        content = result.get("content") or [{}]
+        return {"message": content[0].get("text", ""), "data": result.get("_cmcp", {})}
+    return body.get("error")
+
+
 def call_tool(client, gateway, tool_name, arguments, req_id):
     payload = {
         "jsonrpc": "2.0",
@@ -58,8 +70,9 @@ def call_tool(client, gateway, tool_name, arguments, req_id):
     }
     resp = client.post(f"{gateway}/mcp", json=payload, timeout=30)
     body = resp.json()
-    if "error" in body:
-        return {"ok": False, "error": body["error"], "payload": None, "session_id": None}
+    error = _refusal(body)
+    if error is not None:
+        return {"ok": False, "error": error, "payload": None, "session_id": None}
     result = body["result"]
     payload_text = result.get("content", [{}])[0].get("text", "{}")
     return {

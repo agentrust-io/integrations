@@ -238,7 +238,7 @@ def run(output: Path, *, auto: bool) -> None:
                 workflow_id="unapproved-diagnostics",
             )
             require(
-                not denied["ok"] and denied["status_code"] == 403,
+                not denied["ok"] and denied["error_code"] == "POLICY_DENY",
                 "The undeclared workflow was not denied by cMCP",
             )
             after = services.motion_count(client)
