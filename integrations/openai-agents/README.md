@@ -110,7 +110,7 @@ producing an empty transcript.
 pip install -r requirements.txt pytest
 python -m pytest test_openai_agents_to_trace.py -q
 
-pip install openai-agents==0.22.3 agentrust-trace-tests==0.5.1
+pip install openai-agents==0.30.0 agentrust-trace-tests==0.5.1
 python -m pytest . -q
 ```
 

@@ -43,7 +43,7 @@ def framework_adapters(session: nox.Session) -> None:
         "integrations/langchain/test_langchain_to_trace.py",
         "integrations/llamaindex/test_llamaindex_to_trace.py",
     )
-    session.install("langchain-core==1.6.0", "langgraph==1.2.11")
+    session.install("langchain-core==1.9.6", "langgraph==1.3.6")
     pytest(session, "integrations/langchain/test_langgraph_interop.py")
 
     # Modern LlamaIndex agents deliver tool requests on a per-run workflow
@@ -54,7 +54,7 @@ def framework_adapters(session: nox.Session) -> None:
     # Pydantic AI needs no adapter: it instruments through OpenTelemetry and
     # emits the GenAI conventions otel-genai already maps. Verified against the
     # released package rather than asserted, the same treatment LangGraph got.
-    session.install("pydantic-ai-slim==2.35.1", "opentelemetry-sdk>=1.25")
+    session.install("pydantic-ai-slim==2.84.0", "opentelemetry-sdk>=1.25")
     pytest(session, "integrations/otel-genai/test_pydantic_ai_interop.py")
 
 
@@ -67,17 +67,17 @@ def openai_agents_adapter(session: nox.Session) -> None:
     testable on their own. The second installs the pinned SDK and runs a real
     agent, which is what catches a renamed span field.
     """
-    session.install("agentrust-trace==0.9.0", "pytest>=8")
+    session.install("agentrust-trace==0.11.0", "pytest>=8")
     pytest(session, "integrations/openai-agents/test_openai_agents_to_trace.py")
-    session.install("openai-agents==0.22.0")
+    session.install("openai-agents==0.30.0")
     pytest(session, "integrations/openai-agents")
 
 
 @nox.session(python="3.12")
 def google_adk_adapter(session: nox.Session) -> None:
-    session.install("agentrust-trace==0.9.0", "pytest>=8")
+    session.install("agentrust-trace==0.11.0", "pytest>=8")
     pytest(session, "integrations/google-adk/test_google_adk_to_trace.py")
-    session.install("google-adk==2.7.1", "agentrust-trace-tests==0.5.0")
+    session.install("google-adk==2.17.1", "agentrust-trace-tests==0.5.1")
     pytest(
         session,
         "integrations/google-adk/test_google_adk_to_trace.py",
