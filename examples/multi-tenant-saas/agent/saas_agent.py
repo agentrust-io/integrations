@@ -81,8 +81,13 @@ def print_outcome(outcome):
         else:
             print("      -> decision: allow")
     else:
-        data = outcome["error"].get("data", {})
-        print(f"      -> decision: deny ({data.get('error_code', 'unknown')})")
+        data = outcome["error"].get("data") or {}
+        code = data.get("error_code")
+        if code is None or code.startswith("UPSTREAM_"):
+            # Not a policy decision: the tool, or the server behind it, failed.
+            print(f"      -> failed ({code or 'tool error'}): {outcome['error'].get('message', '')}")
+            return
+        print(f"      -> decision: deny ({code})")
         _print_advice(data.get("advice"))
 
 

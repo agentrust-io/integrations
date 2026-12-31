@@ -94,8 +94,13 @@ def print_outcome(step, tool, outcome, note=""):
     if outcome["ok"]:
         print(f"      -> decision: allow{('  ' + note) if note else ''}")
     else:
-        data = outcome["error"].get("data", {})
-        print(f"      -> decision: deny ({data.get('error_code', 'unknown')})")
+        data = outcome["error"].get("data") or {}
+        code = data.get("error_code")
+        if code is None or code.startswith("UPSTREAM_"):
+            # Not a policy decision: the tool, or the server behind it, failed.
+            print(f"      -> failed ({code or 'tool error'}): {outcome['error'].get('message', '')}")
+            return
+        print(f"      -> decision: deny ({code})")
         advice = data.get("advice")
         if advice:
             print("         advice from policy:")
@@ -139,22 +144,31 @@ def run(gateway, scenario):
 
         o3 = call_tool(client, gateway, "ehr.drug_interaction_check",
                        {"patient_id": PATIENT_ID, "proposed_medications": sc["proposed"]}, 3)
-        has_contra = bool(o3["payload"].get("has_severe_contraindication")) if o3["ok"] else False
+        # Unknown (None) unless the check returned a yes or no: a check that failed
+        # or was refused never reads as "no contraindication".
+        has_contra = o3["payload"].get("has_severe_contraindication") if o3["ok"] else None
+        if not isinstance(has_contra, bool):
+            has_contra = None
         print_outcome("3/4", "ehr.drug_interaction_check", o3,
                       f"highest_severity={o3['payload'].get('highest_severity')}" if o3["ok"] else "")
         session_id = o3.get("session_id") or session_id
 
-        o4 = call_tool(client, gateway, "ehr.treatment_plan_writer", {
-            "patient_id": PATIENT_ID,
-            "diagnosis": "Type 2 diabetes mellitus with hypertension",
-            "treatment": sc["treatment"],
-            "patient_risk_category": sc["risk"],
-            "has_severe_contraindication": has_contra,
-        }, 4)
-        print_outcome("4/4", "ehr.treatment_plan_writer", o4)
-        session_id = o4.get("session_id") or session_id
+        if has_contra is None:
+            print("[4/4] ehr.treatment_plan_writer ... not called: the drug interaction check did not complete")
+            written = False
+        else:
+            o4 = call_tool(client, gateway, "ehr.treatment_plan_writer", {
+                "patient_id": PATIENT_ID,
+                "diagnosis": "Type 2 diabetes mellitus with hypertension",
+                "treatment": sc["treatment"],
+                "patient_risk_category": sc["risk"],
+                "has_severe_contraindication": has_contra,
+            }, 4)
+            print_outcome("4/4", "ehr.treatment_plan_writer", o4)
+            session_id = o4.get("session_id") or session_id
+            written = o4["ok"]
 
-        if not o4["ok"]:
+        if not written:
             print()
             print("  The treatment plan was NOT written to the EHR.")
             print("  An attending physician must review and approve before the plan takes effect.")

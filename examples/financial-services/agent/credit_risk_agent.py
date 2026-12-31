@@ -87,8 +87,13 @@ def print_outcome(step, tool, outcome, note=""):
     if outcome["ok"]:
         print(f"      -> decision: allow{('  ' + note) if note else ''}")
     else:
-        data = outcome["error"].get("data", {})
-        print(f"      -> decision: deny ({data.get('error_code', 'unknown')})")
+        data = outcome["error"].get("data") or {}
+        code = data.get("error_code")
+        if code is None or code.startswith("UPSTREAM_"):
+            # Not a policy decision: the tool, or the server behind it, failed.
+            print(f"      -> failed ({code or 'tool error'}): {outcome['error'].get('message', '')}")
+            return
+        print(f"      -> decision: deny ({code})")
         advice = data.get("advice")
         if advice:
             print("         advice from policy:")
@@ -150,8 +155,10 @@ def run(gateway, scenario):
                       f"rating {rating}  IFRS9 stage {ifrs9_stage}")
         session_id = o5.get("session_id") or session_id
 
+        # Approve only on evidence that came back: a step that failed or was
+        # refused leaves its value unknown (None), and unknown is not "no breach".
         cdd_cleared = cdd_status == "clear"
-        recommendation = "approve" if (cdd_cleared and not breaches and ifrs9_stage == 1) else "refer"
+        recommendation = "approve" if (cdd_cleared and breaches is False and ifrs9_stage == 1) else "refer"
         o6 = call_tool(client, gateway, "finance.risk_report_writer", {
             "client_id": client_id,
             "internal_rating": rating,
