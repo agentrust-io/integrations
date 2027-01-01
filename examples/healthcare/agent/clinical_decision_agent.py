@@ -36,6 +36,20 @@ WORKFLOW_ID = "clinical-decision-support"
 PATIENT_ID = "P-2024-008471"
 SYMPTOMS = ["fatigue", "polyuria", "polydipsia", "blurred vision"]
 
+# The codes cMCP refuses a call with: the per-call refusals in its
+# docs/spec/error-codes.md (some it records in its audit only, or reserves, and
+# sends as POLICY_DENY for now), KILL_SWITCH_TRIPPED, and CATALOG_DRIFT, the name
+# cMCP sends drift under until CATALOG_DRIFT_DETECTED. Any other code, or none,
+# is a failure: the tool's own, or the gateway's (UPSTREAM_UNAVAILABLE,
+# UPSTREAM_TOOL_ERROR, TEE_FAULT, MCP_INVALID_PARAMS), never a decision to deny.
+REFUSAL_CODES = frozenset({
+    "POLICY_DENY", "POLICY_SIGNING_KEY_REVOKED", "TOOL_NOT_IN_CATALOG",
+    "CATALOG_DRIFT_DETECTED", "CATALOG_DRIFT", "ATTESTATION_STALE",
+    "RESPONSE_SIZE_EXCEEDED", "RESPONSE_INJECTION_DETECTED",
+    "RESPONSE_SCHEMA_VIOLATION_STRICT", "SESSION_SENSITIVITY_POLICY_DENY",
+    "SESSION_RESET_REQUIRED", "KILL_SWITCH_TRIPPED",
+})
+
 SCENARIOS = {
     "standard": {
         "risk": "standard",
@@ -96,8 +110,8 @@ def print_outcome(step, tool, outcome, note=""):
     else:
         data = outcome["error"].get("data") or {}
         code = data.get("error_code")
-        if code is None or code.startswith("UPSTREAM_"):
-            # Not a policy decision: the tool, or the server behind it, failed.
+        if code not in REFUSAL_CODES:
+            # Not a decision: the tool, the server behind it, or the gateway failed.
             print(f"      -> failed ({code or 'tool error'}): {outcome['error'].get('message', '')}")
             return
         print(f"      -> decision: deny ({code})")

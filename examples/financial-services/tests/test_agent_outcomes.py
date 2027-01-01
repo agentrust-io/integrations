@@ -28,6 +28,7 @@ OK = {
     "finance.risk_report_writer": {"written": True},
 }
 META = {"call_id": "c", "session_id": "s1"}
+STEP = "finance.exposure_aggregation"  # the step whose outcome each test sets
 
 
 def refused_now(code="POLICY_DENY"):
@@ -43,6 +44,10 @@ def refused_before():
 def tool_failed():
     return {"result": {"content": [{"type": "text", "text": "aggregation service timed out"}],
                        "isError": True, "_cmcp": META}}
+
+
+def gateway_fault(code, rpc_code, message):
+    return {"error": {"code": rpc_code, "message": message, "data": {"error_code": code}}}
 
 
 class FakeGateway:
@@ -99,6 +104,23 @@ class AgentOutcomeTests(unittest.TestCase):
     def test_a_refused_write_is_reported_not_written(self) -> None:
         _, output = run({"finance.risk_report_writer": refused_now()})
         self.assertIn("The risk report was NOT written", output)
+
+    def test_a_gateway_fault_is_shown_as_a_failure_not_a_deny(self) -> None:
+        cases = {
+            "TEE_FAULT": gateway_fault("TEE_FAULT", -32603, "Internal error"),
+            "MCP_INVALID_PARAMS": gateway_fault("MCP_INVALID_PARAMS", -32602, "Invalid params: x"),
+        }
+        for code, response in cases.items():
+            with self.subTest(code):
+                _, output = run({STEP: response})
+                self.assertIn(f"failed ({code})", output)
+                self.assertNotIn(f"deny ({code})", output)
+
+    def test_every_refusal_code_is_shown_as_a_deny(self) -> None:
+        for code in sorted(agent.REFUSAL_CODES):
+            with self.subTest(code):
+                _, output = run({STEP: refused_now(code)})
+                self.assertIn(f"decision: deny ({code})", output)
 
 
 if __name__ == "__main__":
