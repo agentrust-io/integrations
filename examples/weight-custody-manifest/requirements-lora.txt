@@ -2,7 +2,7 @@
 -r requirements-model-signing.txt
 huggingface_hub==1.33.0
 safetensors==0.8.0
-transformers==5.24.1
+transformers==5.27.1
 peft==0.22.0
 accelerate==1.16.0
 torch==2.16.0
