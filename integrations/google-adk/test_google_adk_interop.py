@@ -1,4 +1,4 @@
-"""Released Google ADK 2.7.1 Runner interoperability regression."""
+"""Released Google ADK 2.17.1 Runner interoperability regression."""
 
 from __future__ import annotations
 

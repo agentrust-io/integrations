@@ -24,7 +24,7 @@ CI exercises a tool callback propagated by a graph. Model callbacks use the
 same LangChain handler surface, but the graph's state machine is not observed: a
 run with no tool callback has no tool transcript, and this adapter must not be
 cited as evidence of which edge ran or which state was restored. CI currently
-pins LangChain Core 1.6.0 and LangGraph 1.2.11 for the interoperability
+pins LangChain Core 1.9.6 and LangGraph 1.3.6 for the interoperability
 regression.
 
 The module remains importable without LangChain installed so record construction
@@ -99,7 +99,7 @@ trace-tests report --record record.json --html report.html
 ## Tests
 
 ```bash
-pip install -r requirements.txt pytest langchain-core==1.6.0 langgraph==1.2.11
+pip install -r requirements.txt pytest langchain-core==1.9.6 langgraph==1.3.6
 python -m pytest test_langchain_to_trace.py test_langgraph_interop.py -q
 ```
 

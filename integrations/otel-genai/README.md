@@ -50,7 +50,7 @@ Three inputs come from the operator, because telemetry does not carry them: the 
 ## Pydantic AI interoperability
 
 Pydantic AI needs no dedicated adapter: its instrumentation emits OpenTelemetry
-GenAI spans that this adapter already accepts. CI pins Pydantic AI 2.35.1 and
+GenAI spans that this adapter already accepts. CI pins Pydantic AI 2.84.0 and
 runs a released `Agent` with a `TestModel` and a real tool call, without network
 access.
 

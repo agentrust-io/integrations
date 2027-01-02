@@ -1,7 +1,7 @@
 # Google ADK to TRACE
 
 Emits a TRACE v0.2 Trust Record from the released Google ADK `BasePlugin`
-lifecycle. CI exercises Google ADK 2.7.1 through a real `InMemoryRunner` with a
+lifecycle. CI exercises Google ADK 2.17.1 through a real `InMemoryRunner` with a
 deterministic local model, so the interoperability test makes no network call.
 
 ## Evidence boundary
@@ -41,7 +41,7 @@ callback-visible outcome is `ok`.
 ## Use it
 
 ```bash
-pip install agentrust-trace google-adk==2.7.1
+pip install agentrust-trace google-adk==2.17.1
 ```
 
 ```python
@@ -85,7 +85,7 @@ discard an invocation after persisting its record.
 pip install -r requirements.txt pytest
 python -m pytest test_google_adk_to_trace.py -q
 
-pip install google-adk==2.7.1 agentrust-trace-tests==0.5.1
+pip install google-adk==2.17.1 agentrust-trace-tests==0.5.1
 python -m pytest test_google_adk_interop.py -q
 ```
 
