@@ -27,6 +27,20 @@ if hasattr(sys.stdout, "reconfigure"):
 DEFAULT_GATEWAY = "http://localhost:8443"
 WORKFLOW_ID = "people-analytics"
 
+# The codes cMCP refuses a call with: the per-call refusals in its
+# docs/spec/error-codes.md (some it records in its audit only, or reserves, and
+# sends as POLICY_DENY for now), KILL_SWITCH_TRIPPED, and CATALOG_DRIFT, the name
+# cMCP sends drift under until CATALOG_DRIFT_DETECTED. Any other code, or none,
+# is a failure: the tool's own, or the gateway's (UPSTREAM_UNAVAILABLE,
+# UPSTREAM_TOOL_ERROR, TEE_FAULT, MCP_INVALID_PARAMS), never a decision to deny.
+REFUSAL_CODES = frozenset({
+    "POLICY_DENY", "POLICY_SIGNING_KEY_REVOKED", "TOOL_NOT_IN_CATALOG",
+    "CATALOG_DRIFT_DETECTED", "CATALOG_DRIFT", "ATTESTATION_STALE",
+    "RESPONSE_SIZE_EXCEEDED", "RESPONSE_INJECTION_DETECTED",
+    "RESPONSE_SCHEMA_VIOLATION_STRICT", "SESSION_SENSITIVITY_POLICY_DENY",
+    "SESSION_RESET_REQUIRED", "KILL_SWITCH_TRIPPED",
+})
+
 # The same four calls run against whichever tenant policy the runtime loaded.
 CALLS = [
     ("people.headcount_analytics",
@@ -38,6 +52,18 @@ CALLS = [
     ("people.employee_record_lookup",
      {"employee_id": "EMP-DE-4821", "include_special_category": True, "legal_basis": "legitimate_interest"}),
 ]
+
+
+def _refusal(body):
+    """The error of a call cMCP refused or that failed, as {"message", "data"},
+    else None. cMCP returns it as a tool error (isError, HTTP 200) with its
+    error_code in result._cmcp; earlier releases returned a JSON-RPC error (HTTP
+    403, 502 or 503) with it in error.data. Both are read."""
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError") is True:
+        content = result.get("content") or [{}]
+        return {"message": content[0].get("text", ""), "data": result.get("_cmcp", {})}
+    return body.get("error")
 
 
 def call_tool(client, gateway, tool_name, arguments, req_id):
@@ -53,8 +79,9 @@ def call_tool(client, gateway, tool_name, arguments, req_id):
     }
     resp = client.post(f"{gateway}/mcp", json=payload, timeout=30)
     body = resp.json()
-    if "error" in body:
-        return {"ok": False, "error": body["error"], "session_id": None}
+    error = _refusal(body)
+    if error is not None:
+        return {"ok": False, "error": error, "session_id": None}
     result = body["result"]
     return {"ok": True, "result": result, "session_id": result.get("_cmcp", {}).get("session_id")}
 
@@ -68,8 +95,13 @@ def print_outcome(outcome):
         else:
             print("      -> decision: allow")
     else:
-        data = outcome["error"].get("data", {})
-        print(f"      -> decision: deny ({data.get('error_code', 'unknown')})")
+        data = outcome["error"].get("data") or {}
+        code = data.get("error_code")
+        if code not in REFUSAL_CODES:
+            # Not a decision: the tool, the server behind it, or the gateway failed.
+            print(f"      -> failed ({code or 'tool error'}): {outcome['error'].get('message', '')}")
+            return
+        print(f"      -> decision: deny ({code})")
         _print_advice(data.get("advice"))
 
 

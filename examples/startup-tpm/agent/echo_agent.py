@@ -30,8 +30,10 @@ def run(gateway: str) -> None:
         }
         resp = client.post(f"{gateway}/mcp", json=payload, timeout=30)
         body = resp.json()
-        if "error" in body:
-            print(f"      -> error: {body['error']}")
+        # A refused or failed call: a tool error (isError) from cMCP, or the
+        # JSON-RPC error earlier releases returned.
+        if "error" in body or body.get("result", {}).get("isError") is True:
+            print(f"      -> error: {body.get('error') or body['result']}")
             print("  Is the runtime running? Start it with:")
             print("    CMCP_DEV_MODE=1 cmcp start --config cmcp-config.yaml")
             sys.exit(1)

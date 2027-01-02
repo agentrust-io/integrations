@@ -38,11 +38,37 @@ DEFAULT_GATEWAY = "http://localhost:8443"
 WORKFLOW_ID = "credit-risk-analyst"
 BUREAU = "creditreform"
 
+# The codes cMCP refuses a call with: the per-call refusals in its
+# docs/spec/error-codes.md (some it records in its audit only, or reserves, and
+# sends as POLICY_DENY for now), KILL_SWITCH_TRIPPED, and CATALOG_DRIFT, the name
+# cMCP sends drift under until CATALOG_DRIFT_DETECTED. Any other code, or none,
+# is a failure: the tool's own, or the gateway's (UPSTREAM_UNAVAILABLE,
+# UPSTREAM_TOOL_ERROR, TEE_FAULT, MCP_INVALID_PARAMS), never a decision to deny.
+REFUSAL_CODES = frozenset({
+    "POLICY_DENY", "POLICY_SIGNING_KEY_REVOKED", "TOOL_NOT_IN_CATALOG",
+    "CATALOG_DRIFT_DETECTED", "CATALOG_DRIFT", "ATTESTATION_STALE",
+    "RESPONSE_SIZE_EXCEEDED", "RESPONSE_INJECTION_DETECTED",
+    "RESPONSE_SCHEMA_VIOLATION_STRICT", "SESSION_SENSITIVITY_POLICY_DENY",
+    "SESSION_RESET_REQUIRED", "KILL_SWITCH_TRIPPED",
+})
+
 SCENARIOS = {
     "clean": {"client_id": "DE-CORP-2024-00847", "amount_eur": 250_000},
     "large-exposure": {"client_id": "DE-CORP-2024-01120", "amount_eur": 750_000},
     "sanctions-hit": {"client_id": "AE-CORP-2024-00311", "amount_eur": 200_000},
 }
+
+
+def _refusal(body):
+    """The error of a call cMCP refused or that failed, as {"message", "data"},
+    else None. cMCP returns it as a tool error (isError, HTTP 200) with its
+    error_code in result._cmcp; earlier releases returned a JSON-RPC error (HTTP
+    403, 502 or 503) with it in error.data. Both are read."""
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError") is True:
+        content = result.get("content") or [{}]
+        return {"message": content[0].get("text", ""), "data": result.get("_cmcp", {})}
+    return body.get("error")
 
 
 def call_tool(client, gateway, tool_name, arguments, req_id):
@@ -58,8 +84,9 @@ def call_tool(client, gateway, tool_name, arguments, req_id):
     }
     resp = client.post(f"{gateway}/mcp", json=payload, timeout=30)
     body = resp.json()
-    if "error" in body:
-        return {"ok": False, "error": body["error"], "payload": None, "session_id": None}
+    error = _refusal(body)
+    if error is not None:
+        return {"ok": False, "error": error, "payload": None, "session_id": None}
     result = body["result"]
     payload_text = result.get("content", [{}])[0].get("text", "{}")
     return {
@@ -74,8 +101,13 @@ def print_outcome(step, tool, outcome, note=""):
     if outcome["ok"]:
         print(f"      -> decision: allow{('  ' + note) if note else ''}")
     else:
-        data = outcome["error"].get("data", {})
-        print(f"      -> decision: deny ({data.get('error_code', 'unknown')})")
+        data = outcome["error"].get("data") or {}
+        code = data.get("error_code")
+        if code not in REFUSAL_CODES:
+            # Not a decision: the tool, the server behind it, or the gateway failed.
+            print(f"      -> failed ({code or 'tool error'}): {outcome['error'].get('message', '')}")
+            return
+        print(f"      -> decision: deny ({code})")
         advice = data.get("advice")
         if advice:
             print("         advice from policy:")
@@ -137,8 +169,10 @@ def run(gateway, scenario):
                       f"rating {rating}  IFRS9 stage {ifrs9_stage}")
         session_id = o5.get("session_id") or session_id
 
+        # Approve only on evidence that came back: a step that failed or was
+        # refused leaves its value unknown (None), and unknown is not "no breach".
         cdd_cleared = cdd_status == "clear"
-        recommendation = "approve" if (cdd_cleared and not breaches and ifrs9_stage == 1) else "refer"
+        recommendation = "approve" if (cdd_cleared and breaches is False and ifrs9_stage == 1) else "refer"
         o6 = call_tool(client, gateway, "finance.risk_report_writer", {
             "client_id": client_id,
             "internal_rating": rating,

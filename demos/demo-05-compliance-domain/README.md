@@ -30,7 +30,7 @@ Three calls in one session:
 
 1. `write_file` — **allowed** (`baa_covered=true`).
 2. `read_file` — **allowed** (`baa_covered=true`).
-3. `list_dir` — **denied, HTTP 403**. A `forbid` rule matches `context.baa_covered == false` and overrides the baseline permit. The call is refused on its attribute, not on its name.
+3. `list_dir` — **refused** (`POLICY_DENY`). A `forbid` rule matches `context.baa_covered == false` and overrides the baseline permit. The call is refused on its attribute, not on its name.
 
 ## Why it matters
 

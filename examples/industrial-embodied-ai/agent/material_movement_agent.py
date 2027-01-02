@@ -39,6 +39,19 @@ def _headers() -> dict[str, str]:
     return headers
 
 
+def _refusal(body: dict[str, Any]) -> dict[str, Any] | None:
+    """The error of a call cMCP refused or that failed, as {"message", "data"},
+    else None. cMCP returns it as a tool error (isError, HTTP 200) with its
+    error_code in result._cmcp; earlier releases returned a JSON-RPC error (HTTP
+    403, 502 or 503) with it in error.data. Both are read."""
+    result = body.get("result")
+    if isinstance(result, dict) and result.get("isError") is True:
+        content = result.get("content") or [{}]
+        return {"message": content[0].get("text", ""), "data": result.get("_cmcp", {})}
+    error: dict[str, Any] | None = body.get("error")
+    return error
+
+
 def call_tool(
     client: httpx.Client,
     gateway: str,
@@ -63,11 +76,12 @@ def call_tool(
         timeout=30,
     )
     body = response.json()
-    if "error" in body:
+    error = _refusal(body)
+    if error is not None:
         return {
             "ok": False,
-            "status_code": response.status_code,
-            "error": body["error"],
+            "error_code": (error.get("data") or {}).get("error_code"),
+            "error": error,
         }
 
     result = body["result"]
@@ -217,7 +231,7 @@ def run(
             "move-0001",
             workflow_id="unapproved-diagnostics",
         )
-        if denied["ok"] or denied["status_code"] != 403:
+        if denied["ok"] or denied["error_code"] != "POLICY_DENY":
             raise RuntimeError("Out-of-scope motion was not denied by cMCP")
         print("  cMCP policy: denied (out of declared scope)")
         print("  controller: not consulted")

@@ -77,7 +77,7 @@ What you see:
 - cMCP starts, measures the policy bundle hash
 - `write_file`: Cedar allows it, real file written to `workspace/hello.txt`
 - `read_file`: Cedar allows it, reads the file back
-- `list_dir`: **denied by Cedar policy** (HTTP 403, error_code: POLICY_DENY)
+- `list_dir`: **denied by Cedar policy** (refused, error_code: POLICY_DENY)
 - TRACE claim shows `runtime.platform`, `runtime.measurement`, `policy.bundle_hash`
 - Claim saved to `workspace/trace-claim.json` (needed by demos 2 and 3)
 
@@ -131,7 +131,7 @@ python demo-04-context-enforcement/run.py
 
 What you see:
 - `write_file` under `workflow_id="invoice-run"`: Cedar **allows** it (the `WriteFile` permit is guarded by `context.workflow_id == "invoice-run"`)
-- the identical `write_file`, same arguments, under `workflow_id="chat-freeform"`: **denied by Cedar** (HTTP 403, POLICY_DENY) -- no permit matches, default-deny holds
+- the identical `write_file`, same arguments, under `workflow_id="chat-freeform"`: **denied by Cedar** (refused, POLICY_DENY) -- no permit matches, default-deny holds
 - `read_file` under `workflow_id="chat-freeform"`: **allowed** (reads are permitted in any workflow, so the second workflow is not blocked wholesale; only the write capability is scoped)
 - both the allow and the deny are committed to the signed audit chain under one `policy.bundle_hash`
 
@@ -147,7 +147,7 @@ python demo-05-compliance-domain/run.py
 
 What you see:
 - `write_file` and `read_file` (`compliance_domain=clinical`, `baa_covered=true`): **allowed**
-- `list_dir` (`compliance_domain=external-analytics`, `baa_covered=false`): **denied by Cedar** (HTTP 403, POLICY_DENY)
+- `list_dir` (`compliance_domain=external-analytics`, `baa_covered=false`): **denied by Cedar** (refused, POLICY_DENY)
 - the deny comes from `forbid ... when { context.baa_covered == false }`, which overrides the baseline permit; the call is refused on its attribute, not its name
 - one rule covers every non-BAA-covered tool in the catalog, present and future
 
